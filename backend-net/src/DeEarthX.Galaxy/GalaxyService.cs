@@ -63,24 +63,35 @@ public sealed class GalaxyService
         IEnumerable<(string FileName, byte[] Content)> jars,
         CancellationToken ct)
     {
-        var results = new List<ModIdResult>();
-        foreach (var (fileName, content) in jars)
+        // 并发上限：Zip 解压是 CPU/IO 混合，绑太高会与后续下载争抢资源。
+        var maxDop = Math.Min(8, Math.Max(1, Environment.ProcessorCount));
+
+        var items = jars.ToList();
+        var results = new ModIdResult[items.Count];
+
+        await Parallel.ForEachAsync(items.Select((item, index) => (item, index)), new ParallelOptions
         {
-            ct.ThrowIfCancellationRequested();
+            CancellationToken = ct,
+            MaxDegreeOfParallelism = maxDop
+        }, async (entry, token) =>
+        {
+            var (fileName, content) = entry.item;
+            var index = entry.index;
             try
             {
-                var modId = await TryParseModIdAsync(content, ct).ConfigureAwait(false);
-                results.Add(modId is null
+                var modId = await TryParseModIdAsync(content, token).ConfigureAwait(false);
+                results[index] = modId is null
                     ? new ModIdResult(fileName, null, "未找到 modId")
-                    : new ModIdResult(fileName, modId, null));
+                    : new ModIdResult(fileName, modId, null);
             }
             catch (Exception ex)
             {
-                results.Add(new ModIdResult(fileName, null, ex.Message));
+                results[index] = new ModIdResult(fileName, null, ex.Message);
             }
-        }
+        }).ConfigureAwait(false);
 
-        return results;
+        // 并行写各自下标，天然保持提交顺序。
+        return results.ToList();
     }
 
     public async Task<object?> SubmitAsync(string type, string modid, CancellationToken ct)

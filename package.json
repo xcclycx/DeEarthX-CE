@@ -1,6 +1,6 @@
 {
   "name": "deearthx-v4",
-  "version": "4.0.1-beta",
+  "version": "4.0.1-beta3",
   "description": "main",
   "repository": {
     "type": "git",
@@ -12,14 +12,20 @@
   "main": "./.build/build.js",
   "scripts": {
     "backend": "cd ./backend-net && dotnet publish src/DeEarthX.Web/DeEarthX.Web.csproj -c Release -o ./publish",
-    "rename-backend": "node -e \"require('fs').renameSync('./backend-net/publish/DeEarthX.Web.exe', './backend-net/publish/core.exe')\"",
-    "upx": ".\\.build\\upx.exe --force .\\backend-net\\publish\\core.exe",
+    "rename-backend": "node scripts/rename-backend.mjs",
+    "upx": "node scripts/upx.mjs",
     "tauri": "cd ./front && pnpm run tauri build",
     "back2target": "node b2f.js b2t",
     "inno": "cd ./front && node scripts/build-installer.cjs",
     "back2front": "node b2f.js b2f",
     "build2root": "node b2f.js b2r",
-    "build": "pnpm run backend && pnpm run rename-backend && pnpm run upx && pnpm run back2front && pnpm run tauri && pnpm run back2target && pnpm run inno && pnpm run build2root"
+    "build": "node scripts/build-desktop.mjs",
+    "build:dist": "node scripts/build.mjs",
+    "build:dist:force": "node scripts/build.mjs --force",
+    "build:dist:tauri": "node scripts/build.mjs --with-tauri",
+    "build:backend": "node scripts/build.mjs linux-runtime linux-standalone windows-runtime windows-standalone",
+    "build:with-runtime": "node scripts/build-desktop.mjs",
+    "build:no-runtime": "node scripts/build-desktop.mjs --no-node"
   },
   "devDependencies": {
     "archiver": "^7.0.1"

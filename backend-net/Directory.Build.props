@@ -5,5 +5,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+
+    <!-- 运行时性能优化：服务端 GC（吞吐优先）、并发 GC、分层 PGO。
+         这些是 .NET 标准推荐项，对长驻后端进程有明显吞吐提升。 -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 </Project>

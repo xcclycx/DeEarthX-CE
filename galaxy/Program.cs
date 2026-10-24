@@ -4,6 +4,7 @@ using Galaxy.Data;
 using Galaxy.Mods;
 using Galaxy.OAuth;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using System.Text.Json;
@@ -15,18 +16,84 @@ var config = new GalaxyConfig();
 builder.Configuration.Bind("Galaxy", config);
 builder.Services.AddSingleton(config);
 
+// 启动时校验并加固 JWT 密钥：使用默认占位值或过短密钥的部署，等价于把 token 签发权交给攻击者。
+// 此处自动轮换为持久化的强随机密钥（写入本地 secret 文件，避免重启后 token 失效），并记录告警。
+config.JwtSecret = EnsureStrongJwtSecret(config.JwtSecret, config.DatabasePath);
+
+static string EnsureStrongJwtSecret(string configuredSecret, string databasePath)
+{
+    var isWeak = string.IsNullOrWhiteSpace(configuredSecret)
+        || configuredSecret == "galaxy-default-secret-change-me"
+        || configuredSecret == "galaxy-change-this-secret-in-production"
+        || configuredSecret.Length < 32;
+
+    if (!isWeak) return configuredSecret;
+
+    Console.WriteLine("[Galaxy] 警告：检测到默认/过短的 JwtSecret，已自动轮换为强随机密钥并持久化。");
+
+    var secretDir = Path.GetDirectoryName(Path.GetFullPath(databasePath)) ?? AppContext.BaseDirectory;
+    Directory.CreateDirectory(secretDir);
+    var secretFile = Path.Combine(secretDir, "galaxy-secret.key");
+
+    try
+    {
+        if (File.Exists(secretFile))
+        {
+            var existing = File.ReadAllText(secretFile).Trim();
+            if (existing.Length >= 32)
+            {
+                return existing;
+            }
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Galaxy] 读取持久化密钥失败，将生成临时密钥: {ex.Message}");
+    }
+
+    var random = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(64))
+        .Replace("+", "").Replace("/", "").Replace("=", "");
+    try
+    {
+        File.WriteAllText(secretFile, random);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Galaxy] 持久化密钥失败（本次运行使用临时密钥）: {ex.Message}");
+    }
+
+    return random;
+}
+
 // 服务注册
 builder.Services.AddGalaxyData(config.DatabasePath);
 builder.Services.AddGalaxyAuth();
 builder.Services.AddGalaxyMods();
 builder.Services.AddGalaxyOAuth();
 
-// CORS
-builder.Services.AddCors(o => o.AddDefaultPolicy(b => b
-    .SetIsOriginAllowed(_ => true)
-    .AllowAnyHeader()
-    .AllowAnyMethod()
-    .AllowCredentials()));
+// 响应压缩（静态资源 + JSON，显著降低带宽）
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.Providers.Add<BrotliCompressionProvider>();
+    o.Providers.Add<GzipCompressionProvider>();
+});
+
+// CORS：默认严格策略，生产可配置 AllowedOrigins。
+builder.Services.AddCors(o => o.AddDefaultPolicy(b =>
+{
+    var allowed = config.AllowedOrigins;
+    if (allowed is { Length: > 0 })
+    {
+        b.WithOrigins(allowed).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+    }
+    else
+    {
+        // 无凭据，严格限制来源（浏览器会自行限制，这里不外放）。
+        b.SetIsOriginAllowed(origin => origin == "null" || origin.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase) || origin.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase));
+        b.AllowAnyHeader().AllowAnyMethod();
+    }
+}));
 
 var app = builder.Build();
 
@@ -37,6 +104,12 @@ using (var scope = app.Services.CreateScope())
     await initializer.InitializeAsync(config);
 }
 
+app.UseResponseCompression();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+if (config.RateLimitPerMinute > 0)
+{
+    app.UseMiddleware<RateLimiterMiddleware>(config.RateLimitPerMinute, TimeSpan.FromMinutes(1));
+}
 app.UseCors();
 app.UseMiddleware<AuthMiddleware>();
 
@@ -49,11 +122,27 @@ RegisterDeveloperRoutes(app, jsonOpts);
 RegisterOAuth2Routes(app, jsonOpts);
 RegisterAdminRoutes(app, jsonOpts);
 
-// 静态文件服务（Vue 前端）
+// 静态文件服务（Vue 前端）。带哈希指纹的资源（/assets/*.js|css）可长缓存，
+// index.html 与其它入口禁缓存，保证发版后立即生效。
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
-    ContentTypeProvider = new FileExtensionContentTypeProvider()
+    ContentTypeProvider = new FileExtensionContentTypeProvider(),
+    OnPrepareResponse = ctx =>
+    {
+        var path = ctx.Context.Request.Path.Value ?? "";
+        var isHashedAsset = path.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase)
+            && (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase));
+        var headers = ctx.Context.Response.Headers;
+        if (isHashedAsset)
+        {
+            headers["Cache-Control"] = "public, max-age=31536000, immutable";
+        }
+        else
+        {
+            headers["Cache-Control"] = "no-cache";
+        }
+    }
 });
 app.MapFallbackToFile("index.html");
 
@@ -561,6 +650,9 @@ static void RegisterAdminRoutes(WebApplication app, JsonSerializerOptions jsonOp
 
     app.MapPut("/api/admin/mods/{id}", async (int id, HttpContext ctx, HttpRequest req, CancellationToken ct) =>
     {
+        await PermissionMiddleware.RequirePermission(ctx, GalaxyPermissions.ModManage, async () => { });
+        if (ctx.Response.HasStarted) return Results.Empty;
+
         var modService = ctx.RequestServices.GetRequiredService<ModService>();
         var body = await JsonSerializer.DeserializeAsync<UpdateModBody>(req.Body, jsonOpts, ct);
         var result = await modService.UpdateModAsync(id, body?.ClientOk, body?.ServerOk, body?.Note, body?.ReviewNote);
@@ -569,6 +661,9 @@ static void RegisterAdminRoutes(WebApplication app, JsonSerializerOptions jsonOp
 
     app.MapDelete("/api/admin/mods/{id}", async (int id, HttpContext ctx) =>
     {
+        await PermissionMiddleware.RequirePermission(ctx, GalaxyPermissions.ModManage, async () => { });
+        if (ctx.Response.HasStarted) return Results.Empty;
+
         var modService = ctx.RequestServices.GetRequiredService<ModService>();
         var result = await modService.DeleteModAsync(id);
         return Results.Json(result, jsonOpts);

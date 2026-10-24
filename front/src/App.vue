@@ -1,9 +1,9 @@
 <script lang="ts" setup>
 import { h, provide, ref, onMounted, onUnmounted, computed, watch } from 'vue';
-import { MenuProps, message } from 'ant-design-vue';
-import { SettingOutlined, UploadOutlined, UserOutlined, WindowsOutlined, LoadingOutlined, FileSearchOutlined, FolderOutlined, AppstoreOutlined, CloudDownloadOutlined } from '@ant-design/icons-vue';
+import { MenuProps, message, notification, Button } from 'ant-design-vue';
+import { SettingOutlined, UploadOutlined, UserOutlined, WindowsOutlined, LoadingOutlined, FileSearchOutlined, FolderOutlined, AppstoreOutlined, CloudDownloadOutlined, RobotOutlined } from '@ant-design/icons-vue';
 import { useRouter, useRoute } from 'vue-router';
-import { Command } from '@tauri-apps/plugin-shell';
+import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from 'vue-i18n';
 import { ErrorCode, createErrorInfo } from './utils/errorCodes';
 import { getProgressState } from './stores/progressStore';
@@ -11,6 +11,7 @@ import { showAds } from './stores/settingsStore';
 import TitleBar from './components/TitleBar.vue';
 import ProcessErrorBell from './components/ProcessErrorBell.vue';
 import { pluginApi } from './utils/pluginApi';
+import { aiApi } from './utils/aiApi';
 
 const router = useRouter();
 const route = useRoute();
@@ -73,17 +74,98 @@ async function checkPortOccupied(): Promise<'correct_backend' | 'wrong_app' | 'f
     }
 }
 
+// 复用端口上已存在的后端前，先确认它是不是当前 UI 的配套副本。
+// 用户可能先前手动运行过旧版 core，旧副本会带着已修复的缺陷继续报错，必须替换掉。
+// 返回值：
+//   'reuse'    —— 是配套副本，直接复用
+//   'replaced' —— 旧副本已结束，需要启动自己的后端
+//   'blocked'  —— 存在旧副本但无法结束，必须明确报错（绝不静默复用旧版）
+async function reuseExistingBackend(): Promise<'reuse' | 'replaced' | 'blocked'> {
+    try {
+        const resp = await fetch('http://localhost:37019/version', {
+            signal: AbortSignal.timeout(1500),
+        });
+        if (!resp.ok) return 'blocked';
+
+        const info = (await resp.json()) as { pid?: number; processPath?: string };
+        const expected = await invoke<string>('backend_path').catch(() => '');
+        const norm = (p: string) => p.replace(/\\/g, '/');
+
+        const isOurCopy = Boolean(
+            info.processPath && expected && norm(info.processPath) === norm(expected)
+        );
+        if (isOurCopy) return 'reuse';
+
+        // 旧副本（或旧版本，没有 processPath 字段）：结束它并准备启动自己的后端。
+        console.warn(
+            '检测到非配套后端:',
+            info.processPath ?? '(旧版无 processPath)',
+            '期望:',
+            expected
+        );
+
+        let killed = false;
+        if (typeof info.pid === 'number' && info.pid > 1) {
+            killed = await invoke('kill_backend_pid', { pid: info.pid })
+                .then(() => true)
+                .catch((e) => {
+                    console.warn('按 PID 结束失败，改用端口反查:', e);
+                    return false;
+                });
+        }
+        if (!killed) {
+            // 旧版后端不汇报 PID：从端口反查监听进程后结束。
+            killed = await invoke('kill_backend_on_port', { port: 37019 })
+                .then(() => true)
+                .catch((e) => {
+                    console.warn('按端口结束后端失败:', e);
+                    return false;
+                });
+        }
+
+        if (!killed) return 'blocked';
+
+        // 等待端口真正释放（最多 3 秒），否则新后端会因为端口被占直接退出。
+        for (let i = 0; i < 15; i++) {
+            await new Promise((r) => setTimeout(r, 200));
+            if ((await checkPortOccupied()) === 'free') break;
+        }
+        message.info('检测到旧版本后端，已自动替换为新版本');
+        return 'replaced';
+    } catch (e) {
+        console.warn('后端身份校验失败:', e);
+        return 'blocked';
+    }
+}
+
 // 启动后端核心服务
 async function runCoreProcess() {
     // 先检测端口状态
     const portStatus = await checkPortOccupied();
-    
+
     if (portStatus === 'correct_backend') {
-        // 端口已经被正确的后端占用，直接使用
-        backendStatus.value = 'success';
-        backendErrorInfo.value = '';
-        message.success(t('message.backend_running'));
-        return;
+        // 端口已被 DeEarthX 后端占用：确认是配套副本才复用，否则替换为当前 UI 的后端。
+        const action = await reuseExistingBackend();
+
+        if (action === 'reuse') {
+            backendStatus.value = 'success';
+            backendErrorInfo.value = '';
+            message.success(t('message.backend_running'));
+            return;
+        }
+
+        if (action === 'blocked') {
+            // 绝不能继续复用旧后端，否则旧版缺陷会被误认为新版本的问题。
+            const msg =
+                '检测到旧版本后端正在运行，且无法自动关闭。' +
+                '请在终端执行 `fuser -k 37019/tcp`（Windows: `taskkill /F /IM core.exe`）后重新启动应用。';
+            backendStatus.value = 'error';
+            backendErrorInfo.value = msg;
+            message.error(msg);
+            router.push(`/error?e=${encodeURIComponent(msg)}&code=${ErrorCode.BACKEND_PORT_OCCUPIED}`);
+            return;
+        }
+        // action === 'replaced' → 继续走启动流程
     }
 
     if (portStatus === 'wrong_app') {
@@ -96,26 +178,17 @@ async function runCoreProcess() {
         return;
     }
     
-    // 端口空闲，尝试启动后端
+    // 端口空闲（或旧副本已被结束），启动后端
     backendStatus.value = 'loading';
-    
-    // 构建后端可执行文件路径
-    let corePath = "core";
-    
-    // 在生产环境中，后端可执行文件应该在binaries目录中
-    try {
-        const { appDataDir } = await import('@tauri-apps/api/path');
-        await appDataDir();
-        // 简化处理，直接使用相对路径
-        corePath = "core";
-    } catch (error) {
-        console.log('使用默认core路径:', error);
-    }
-    
-    Command.create(corePath).spawn()
-        .then((e) => {
-            console.log("DeEarthX V4 Core");
-            killCoreProcess = e.kill;
+
+    // 由 Rust 侧按「当前程序同目录」定位 core[.exe] 并启动，
+    // 不再依赖前端 shell 插件的 PATH 查找（Linux 上 sidecar 不在 PATH 会必然失败）。
+    invoke<number>('spawn_backend')
+        .then((pid) => {
+            console.log("DeEarthX V4 Core pid:", pid);
+            killCoreProcess = () => {
+                void invoke('kill_backend').catch((e) => console.warn('停止后端失败:', e));
+            };
 
             // 等待后端就绪（轮询，见 waitForBackendReady）
             void waitForBackendReady();
@@ -363,9 +436,67 @@ provide("killCoreProcess", () => {
         }
 });
 
+// ───────────────────────────── AI 模式：服务端报错后的自动提示
+const AI_SUGGEST_INTERVAL_MS = 8000;
+let aiSuggestTimer: ReturnType<typeof setInterval> | null = null;
+let lastAiPromptedErrorId = '';
+
+async function pollAiSuggestion() {
+    try {
+        const data = await aiApi.suggest();
+        const err = data.latestError;
+        if (!data.suggest || !err) return;
+        if (lastAiPromptedErrorId === err.id) return;
+
+        lastAiPromptedErrorId = err.id;
+        const key = `ai-suggest-${err.id}`;
+        
+
+        notification.info({
+            key,
+            duration: 0,
+            message: '检测到服务端报错，可使用 AI 模式自动检查并优化',
+            description: `${err.message}\n默认免费模型：${data.model}（无需 API Key）`,
+            btn: () =>
+                h(
+                    Button,
+                    {
+                        type: 'primary',
+                        size: 'small',
+                        onClick: () => {
+                            notification.destroy(key);
+                            router.push({ path: '/dsh', query: { error: err.message, detail: err.detail ?? '', prompt: '1' } });
+                        },
+                    },
+                    () => '使用 AI 模式检查',
+                ),
+        });
+    } catch {
+        // AI 未启用、后端未就绪或接口不可达时静默，不影响主流程。
+    }
+}
+
+function startAiSuggestionPolling() {
+    if (aiSuggestTimer) return;
+    aiSuggestTimer = setInterval(pollAiSuggestion, AI_SUGGEST_INTERVAL_MS);
+    void pollAiSuggestion();
+}
+
+function stopAiSuggestionPolling() {
+    if (aiSuggestTimer) {
+        clearInterval(aiSuggestTimer);
+        aiSuggestTimer = null;
+    }
+}
+
+onMounted(() => {
+    startAiSuggestionPolling();
+});
+
 onUnmounted(() => {
     stopHealthCheck();
     stopAdRotation();
+    stopAiSuggestionPolling();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
 
@@ -519,6 +650,12 @@ const menuItems = computed<MenuProps['items']>(() => {
             title: t('menu.download'),
         },
         {
+            key: 'ai',
+            icon: h(RobotOutlined),
+            label: t('menu.ai'),
+            title: t('menu.ai'),
+        },
+        {
             key: 'plugin',
             icon: h(AppstoreOutlined),
             label: t('menu.plugin'),
@@ -564,6 +701,7 @@ const handleMenuClick: MenuProps['onClick'] = (e) => {
         galaxy: '/galaxy',
         template: '/template',
         download: '/download',
+        ai: '/dsh',
         plugin: '/plugins',
         'plugin-manager': '/plugins'
     };

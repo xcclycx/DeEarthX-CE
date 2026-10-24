@@ -24,7 +24,7 @@
         <template v-else-if="errorMsg">
           <a-result status="error" title="授权失败" :sub-title="errorMsg">
             <template #extra>
-              <a-button @click="window.close()">关闭</a-button>
+              <a-button @click="closeWindow">关闭</a-button>
             </template>
           </a-result>
         </template>
@@ -114,6 +114,10 @@ async function handleApprove() {
 function handleDeny() {
   const denyUrl = `${redirectUri}?error=access_denied&state=${encodeURIComponent(state)}`
   window.location.href = denyUrl
+}
+
+function closeWindow() {
+  window.close()
 }
 
 onMounted(fetchAppInfo)

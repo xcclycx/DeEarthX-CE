@@ -19,6 +19,7 @@ public sealed class PluginHookDispatcher : IPluginHookExecutor, IPluginHookPipel
     private readonly ILogService _log;
 
     private readonly ConcurrentDictionary<string, HookPlan> _plans = new(StringComparer.Ordinal);
+    private readonly PluginHookMetrics _metrics;
     private long _planVersion = -1;
     private readonly object _planGate = new();
 
@@ -26,12 +27,14 @@ public sealed class PluginHookDispatcher : IPluginHookExecutor, IPluginHookPipel
         PluginManager pluginManager,
         IPluginProcessRunner runner,
         IPluginEventBus events,
-        ILogService log)
+        ILogService log,
+        PluginHookMetrics metrics)
     {
         _pluginManager = pluginManager;
         _runner = runner;
         _events = events;
         _log = log;
+        _metrics = metrics;
     }
 
     /// <summary>兼容旧接口：只返回“是否成功 + 最终数据 + 最后一个插件的附加结果”。</summary>
@@ -81,10 +84,13 @@ public sealed class PluginHookDispatcher : IPluginHookExecutor, IPluginHookPipel
 
                 if (!result.Success)
                 {
+                    _metrics.RecordFailure(step.Plugin.Manifest.Id, hookName);
                     _log.Warn($"插件 {step.Plugin.Manifest.Id} 执行钩子 {hookName} 失败: {result.Error}");
                     invocations.Add(new PluginHookInvocation(step.Plugin.Manifest.Id, false, result.TimedOut, elapsed, result.Error));
                     continue;
                 }
+
+                _metrics.RecordSuccess(step.Plugin.Manifest.Id, hookName);
 
                 if (descriptor.DataAware && result.Data is { Length: > 0 })
                 {
@@ -116,6 +122,7 @@ public sealed class PluginHookDispatcher : IPluginHookExecutor, IPluginHookPipel
             catch (Exception ex)
             {
                 var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                _metrics.RecordFailure(step.Plugin.Manifest.Id, hookName);
                 _log.Error($"执行插件 {step.Plugin.Manifest.Id} 的钩子 {hookName} 失败", ex);
                 invocations.Add(new PluginHookInvocation(step.Plugin.Manifest.Id, false, false, elapsed, ex.Message));
             }
@@ -140,6 +147,9 @@ public sealed class PluginHookDispatcher : IPluginHookExecutor, IPluginHookPipel
             return names;
         }
     }
+
+    /// <summary>钩子调用统计快照，供诊断接口展示插件系统的真实运行成本。</summary>
+    public IReadOnlyList<HookInvocationStat> GetInvocationStats() => _metrics.Snapshot();
 
     /// <summary>插件可见的稳定钩子名：过滤策略统一叫 <c>filter_strategy</c>，其余用枚举名。</summary>
     private static string CanonicalName(PluginHook hook)

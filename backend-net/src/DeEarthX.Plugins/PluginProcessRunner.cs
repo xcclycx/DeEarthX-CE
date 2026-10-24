@@ -33,6 +33,14 @@ public sealed class PluginProcessRunner : IPluginProcessRunner
 {
     private static readonly JsonSerializerOptions JsonOptions = DeEarthXJsonOptions.Default;
 
+    /// <summary>插件 stdout 捕获上限（字节）。超过则截断，防止插件向 stdout 刷屏拖垮宿主内存。</summary>
+    private const int MaxStdoutBytes = 1024 * 1024;         // 1 MiB
+    private const int MaxStderrBytes = 256 * 1024;          // 256 KiB
+
+    /// <summary>插件进程工作集上限（字节）。0 表示不限制。</summary>
+    private static readonly long MaxWorkingSetBytes =
+        long.TryParse(Environment.GetEnvironmentVariable("DEX_PLUGIN_MAX_WORKING_SET"), out var ws) ? ws : 0;
+
     private readonly ILogService _log;
 
     public PluginProcessRunner(ILogService log) => _log = log;
@@ -80,8 +88,24 @@ public sealed class PluginProcessRunner : IPluginProcessRunner
         }
 
         // 先挂读取任务再写 stdin，避免子进程大量输出时管道写满导致双向等待。
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(linkedCts.Token);
-        var stderrTask = process.StandardError.ReadToEndAsync(linkedCts.Token);
+        // 用有界读取替换 ReadToEndAsync：既防管道阻塞，也防插件 stdout 无限刷屏撑爆内存。
+        var stdoutTask = ReadBoundedAsync(process.StandardOutput, MaxStdoutBytes, linkedCts.Token);
+        var stderrTask = ReadBoundedAsync(process.StandardError, MaxStderrBytes, linkedCts.Token);
+
+        // 可选工作集上限：阻止单个插件吃光宿主内存。
+        // MaxWorkingSet 仅在 Windows/macOS/FreeBSD 受支持（CA1416），Linux 上静默跳过。
+        if (MaxWorkingSetBytes > 0 &&
+            (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()))
+        {
+            try
+            {
+                process.MaxWorkingSet = new IntPtr(MaxWorkingSetBytes);
+            }
+            catch (Exception ex)
+            {
+                _log.Debug($"设置插件工作集上限失败（平台不支持时忽略）: {ex.Message}");
+            }
+        }
 
         try
         {
@@ -164,6 +188,34 @@ public sealed class PluginProcessRunner : IPluginProcessRunner
         }
     }
 
+    /// <summary>有界读取流：最多读 <paramref name="maxBytes"/> 字节后停止消费（剩余由进程退出时自然丢弃）。</summary>
+    private static async Task<string> ReadBoundedAsync(StreamReader reader, int maxBytes, CancellationToken ct)
+    {
+        var buffer = new char[8192];
+        var total = 0;
+        using var sw = new StringWriter();
+
+        while (total < maxBytes)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            if (read == 0) break;
+
+            var remaining = maxBytes - total;
+            var take = Math.Min(read, remaining);
+            sw.Write(buffer.AsSpan(0, take));
+            total += take;
+
+            if (take < read)
+            {
+                // 已到上限，加上截断标记后停止读取。
+                sw.Write("…[stdout truncated]");
+                break;
+            }
+        }
+
+        return sw.ToString();
+    }
+
     private static void KillProcessTree(Process process)
     {
         try
@@ -186,9 +238,15 @@ public sealed class PluginProcessRunner : IPluginProcessRunner
         return ext switch
         {
             ".js" or ".mjs" or ".cjs" => ("node", Quote(scriptPath)),
-            ".bat" or ".cmd" => ("cmd.exe", $"/c {Quote(scriptPath)}"),
-            ".sh" => ("bash", Quote(scriptPath)),
-            ".py" => ("python", Quote(scriptPath)),
+            // .bat/.cmd 是 Windows 脚本；在 Unix 上交给 sh 也是无害的兜底。
+            ".bat" or ".cmd" => OperatingSystem.IsWindows()
+                ? ("cmd.exe", $"/c {Quote(scriptPath)}")
+                : ("/bin/sh", Quote(scriptPath)),
+            // Unix 上优先 bash，没有则用 sh（Alpine 等精简镜像可能没有 bash）。
+            ".sh" => OperatingSystem.IsWindows()
+                ? ("bash", Quote(scriptPath))
+                : (File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh", Quote(scriptPath)),
+            ".py" => (OperatingSystem.IsWindows() ? "python" : "python3", Quote(scriptPath)),
             ".ps1" => ("pwsh", $"-NoProfile -ExecutionPolicy Bypass -File {Quote(scriptPath)}"),
             _ => (scriptPath, string.Empty)
         };

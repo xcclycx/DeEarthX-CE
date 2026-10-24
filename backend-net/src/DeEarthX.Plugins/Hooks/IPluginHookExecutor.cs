@@ -154,3 +154,13 @@ public sealed record PluginHookInvocation(
     bool TimedOut,
     long ElapsedMilliseconds,
     string? Error);
+
+/// <summary>单个插件在单个钩子上的累计调用统计，用于诊断与性能观察。</summary>
+public sealed record HookInvocationStat(
+    string PluginId,
+    string Hook,
+    long Succeeded,
+    long Failed)
+{
+    public long Total => Succeeded + Failed;
+}

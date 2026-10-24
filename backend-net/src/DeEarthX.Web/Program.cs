@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DeEarthX.Core;
@@ -19,8 +22,11 @@ using DeEarthX.Platform;
 using DeEarthX.Plugins;
 using DeEarthX.Realtime;
 using DeEarthX.Templates;
+using Microsoft.AspNetCore.ResponseCompression;
 
 using DeEarthX.Web;
+using DeEarthX.Web.Ai;
+using DeEarthX.Web.Dsh;
 
 // core.exe 的 config.json、plugins、instance、templates、logs 等全部相对「进程工作目录」解析
 // （见 AppDirectoryProvider：默认走 CWD 分支），而进程工作目录由启动方式决定，
@@ -41,8 +47,18 @@ builder.Services.AddDeEarthXGalaxy();
 builder.Services.AddDeEarthXPlugins();
 builder.Services.AddDeEarthXTemplates();
 builder.Services.AddDeEarthXDex();
+builder.Services.AddAiMode();
+builder.Services.AddDshMode();
 
 builder.Services.AddSingleton<DownloadVersionService>();
+
+// 响应压缩：Brotli + Gzip，显著降低大 JSON / 静态资源传输体积。
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.Providers.Add<BrotliCompressionProvider>();
+    o.Providers.Add<GzipCompressionProvider>();
+});
 
 builder.Services.AddCors(o => o.AddDefaultPolicy(b => b
     .SetIsOriginAllowed(_ => true)
@@ -67,6 +83,7 @@ EncodingInitializer.Initialize();
 var jsonOpts = new JsonSerializerOptions(DeEarthXJsonOptions.Default);
 
 app.UseCors();
+app.UseResponseCompression();
 app.UseWebSockets(new WebSocketOptions
 {
     KeepAliveInterval = TimeSpan.FromSeconds(10)
@@ -106,13 +123,50 @@ app.Use(async (ctx, next) =>
 });
 
 RegisterRoutes(app, jsonOpts);
+app.MapAiRoutes(jsonOpts);
+app.MapAiProxyRoutes(jsonOpts);
+app.MapDshRoutes(jsonOpts);
 
 var configService = app.Services.GetRequiredService<IConfigService>();
 var config = configService.Get();
 var port = config.Port ?? 37019;
 var host = string.IsNullOrWhiteSpace(config.Host) ? "localhost" : config.Host;
 
+// 端口占用预检：给出可操作的中文提示，而不是把 Kestrel 的英文异常栈直接甩给用户。
+if (!IsPortAvailable(host, port))
+{
+    var occupant = await ProbeDeEarthXInstanceAsync(host, port);
+    Console.Error.WriteLine();
+    Console.Error.WriteLine($"  ✗ DeEarthX 启动失败：端口 {port} 已被占用{occupant}");
+    Console.Error.WriteLine();
+    Console.Error.WriteLine("  解决方法（任选其一）：");
+    Console.Error.WriteLine($"    Linux/macOS : pkill -f core        或  fuser -k {port}/tcp");
+    Console.Error.WriteLine($"    Windows     : taskkill /F /IM core.exe");
+    Console.Error.WriteLine($"    或修改 config.json 中的 \"port\" 字段为其他端口");
+    Console.Error.WriteLine();
+    Environment.Exit(1);
+}
+
 app.Urls.Add($"http://{host}:{port}");
+
+// 固定回环桥接端口：内嵌 DSH 的模型配置直接写死 http://127.0.0.1:37020/ai/v1，
+// 这样即使用户改了主端口，DSH 仍然能连到本软件的免费模型端点。
+var dshBridgePort = int.TryParse(Environment.GetEnvironmentVariable("DEARTHX_AI_BRIDGE_PORT"), out var bridgeOverride)
+    ? bridgeOverride
+    : 37020;
+if (port != dshBridgePort)
+{
+    if (IsPortAvailable("127.0.0.1", dshBridgePort))
+    {
+        app.Urls.Add($"http://127.0.0.1:{dshBridgePort}");
+    }
+    else
+    {
+        // 端口被其它实例/残留进程占用：不要因此让整个程序起不来，
+        // 只提示该端口不可用（若是另一个 DeEarthX 实例在服务，DSH 仍可正常连它）。
+        Console.Error.WriteLine($"  ! 模型桥接端口 {dshBridgePort} 已被占用，将复用已有监听；若 DSH 无模型响应请关闭其它实例");
+    }
+}
 
 var startupLogger = app.Services.GetRequiredService<ILogService>();
 startupLogger.Info($"服务器正在运行于 http://{host}:{port}");
@@ -135,7 +189,63 @@ _ = Task.Run(async () =>
     }
 });
 
-app.Run();
+try
+{
+    app.Run();
+}
+catch (Exception ex) when ((ex is IOException || ex is InvalidOperationException) &&
+                           ex.ToString().Contains("address already in use", StringComparison.OrdinalIgnoreCase))
+{
+    // 兜底：预检与真正绑定之间仍可能被抢占，这里同样给出友好提示而不是异常栈。
+    Console.Error.WriteLine();
+    Console.Error.WriteLine($"  ✗ DeEarthX 启动失败：端口 {port} 已被占用（可能已有实例在运行）。");
+    Console.Error.WriteLine($"    Linux/macOS: pkill -f core    Windows: taskkill /F /IM core.exe");
+    Console.Error.WriteLine();
+    Environment.Exit(1);
+}
+
+/// <summary>检测端口是否可绑定。</summary>
+static bool IsPortAvailable(string host, int port)
+{
+    try
+    {
+        var address = host is "localhost" or "127.0.0.1" or "::1"
+            ? IPAddress.Loopback
+            : IPAddress.Any;
+        var listener = new TcpListener(address, port);
+        listener.Start();
+        listener.Stop();
+        return true;
+    }
+    catch (SocketException)
+    {
+        return false;
+    }
+    catch (Exception)
+    {
+        return true; // 其他异常不阻断启动，交由 Kestrel 真正绑定时报错。
+    }
+}
+
+/// <summary>探测占用端口的服务是否是 DeEarthX 自身，用于给出更准确的提示。</summary>
+static async Task<string> ProbeDeEarthXInstanceAsync(string host, int port)
+{
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var body = await http.GetStringAsync($"http://{host}:{port}/version");
+        if (body.Contains("DeEarthX.Core", StringComparison.Ordinal))
+        {
+            return "（检测到已有 DeEarthX 实例正在运行，无需重复启动）";
+        }
+    }
+    catch
+    {
+        // 探测失败说明占用者不是 DeEarthX 或已退出，忽略。
+    }
+
+    return string.Empty;
+}
 
 static void RegisterRoutes(WebApplication app, JsonSerializerOptions jsonOpts)
 {
@@ -152,12 +262,16 @@ static void RegisterRoutes(WebApplication app, JsonSerializerOptions jsonOpts)
 
     app.MapGet("/version", (HttpContext ctx) =>
     {
-        ctx.Response.Headers["Cache-Control"] = "public, max-age=3600";
+        // 不要缓存：UI 需要用这个接口判断端口上是哪个后端实例（版本/路径是否匹配）。
+        ctx.Response.Headers["Cache-Control"] = "no-store";
         return Results.Json(new
         {
             status = 200,
             version = "1.0.0",
             name = "DeEarthX.Core",
+            pid = Environment.ProcessId,
+            // 进程可执行文件的真实路径：UI 据此判断占用端口的后端是不是自己该用的那个副本。
+            processPath = Environment.ProcessPath ?? string.Empty,
             buildTime = DateTime.UtcNow.ToString("o")
         }, jsonOpts);
     });
@@ -777,12 +891,14 @@ static void RegisterPluginRoutes(WebApplication app, JsonSerializerOptions jsonO
         return Results.Json(new { status = 200, data = injects }, jsonOpts);
     });
 
-    // 诊断接口：加载状态、失败原因、声明了哪些钩子、注册了哪些扩展点。
+    // 诊断接口：加载状态、失败原因、声明了哪些钩子、注册了哪些扩展点、钩子调用统计。
     // 排查“插件装了但没生效”时先看这里。
     app.MapGet("/plugins/diagnostics", async (CancellationToken ct) =>
     {
         var diagnostics = await pm.GetDiagnosticsAsync(ct);
-        return Results.Json(new { status = 200, data = diagnostics }, jsonOpts);
+        var dispatcher = app.Services.GetRequiredService<PluginHookDispatcher>();
+        var invocationStats = dispatcher.GetInvocationStats();
+        return Results.Json(new { status = 200, data = new { diagnostics, invocationStats } }, jsonOpts);
     });
 
     // 全量热重载：改完插件目录后无需重启应用。

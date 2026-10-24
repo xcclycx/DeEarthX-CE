@@ -5,7 +5,7 @@
       :trigger="null"
       collapsible
       width="220"
-      theme="light"
+      :theme="theme.isDark() ? 'dark' : 'light'"
       style="background: var(--bg-base-default)"
     >
       <div class="logo" @click="$router.push('/')">
@@ -88,6 +88,10 @@
           />
         </div>
         <div class="header-right">
+          <a-tooltip :title="theme.isDark() ? '切换到白天模式' : '切换到深色模式'">            <a-button type="text" class="theme-toggle" @click="theme.toggle()">
+              <component :is="theme.isDark() ? BulbFilled : BulbOutlined" />
+            </a-button>
+          </a-tooltip>
           <template v-if="auth.isLoggedIn">
             <span class="user-name">{{ auth.user?.username }}</span>
             <a-button type="text" size="small" @click="handleLogout">退出</a-button>
@@ -109,6 +113,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useThemeStore } from '@/stores/theme'
 import {
   HomeOutlined,
   SearchOutlined,
@@ -125,10 +130,13 @@ import {
   FormOutlined,
   ApiOutlined,
   IdcardOutlined,
+  BulbOutlined,
+  BulbFilled,
 } from '@ant-design/icons-vue'
 
 const route = useRoute()
 const auth = useAuthStore()
+const theme = useThemeStore()
 const collapsed = ref(false)
 
 const selectedKeys = ref<string[]>(['home'])
@@ -209,6 +217,17 @@ function handleLogout() {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.theme-toggle {
+  color: var(--text-secondary) !important;
+  font-size: 16px !important;
+  transition: color 0.2s, transform 0.3s;
+}
+
+.theme-toggle:hover {
+  color: var(--bg-brand) !important;
+  transform: rotate(20deg);
 }
 
 .user-name {

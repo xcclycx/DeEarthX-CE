@@ -21,6 +21,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<PluginValidator>();
         services.TryAddSingleton<IPluginTemplateGenerator, PluginTemplateGenerator>();
         services.TryAddSingleton<IPluginProcessRunner, PluginProcessRunner>();
+        services.TryAddSingleton<PluginHookMetrics>();
 
         // 门面：PluginManager 被钩子执行器反向依赖，因此必须是单例。
         services.TryAddSingleton<PluginManager>();

@@ -10,10 +10,13 @@ namespace DeEarthX.Plugins;
 /// </summary>
 public interface IPluginEventBus
 {
-    /// <summary>注册一个处理器，返回的 <see cref="IDisposable"/> 用于退订。</summary>
+    /// <summary>
+    /// 注册一个处理器，返回的 <see cref="IDisposable"/> 用于退订。
+    /// <c>topic</c> 支持 <c>plugin.*</c>、<c>*.changed</c>、<c>*</c> 三种通配（见 <see cref="PluginEventBus"/>）。
+    /// </summary>
     IDisposable Subscribe(string topic, PluginEventHandler handler, int priority = 0);
 
-    /// <summary>是否已有订阅者。</summary>
+    /// <summary>是否已有订阅者（含通配订阅）。</summary>
     bool HasSubscribers(string topic);
 
     /// <summary>按优先级顺序同步派发，单个处理器异常不会中断其余处理器。</summary>
@@ -69,33 +72,60 @@ public sealed class PluginEventBus : IPluginEventBus
                 lock (current)
                 {
                     current.RemoveAll(r => r.Token == registration.Token);
+                    // 清理空列表，避免通配派发阶段不必要地枚举。
+                    if (current.Count == 0)
+                    {
+                        _handlers.TryRemove(topic, out _);
+                    }
                 }
             }
         });
     }
 
     public bool HasSubscribers(string topic)
-        => _handlers.TryGetValue(topic, out var list) && list.Count > 0;
+    {
+        foreach (var (pattern, list) in _handlers)
+        {
+            if (IsMatch(pattern, topic) && list.Count > 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public async Task PublishAsync(string topic, PluginEventArgs args, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(topic) || !_handlers.TryGetValue(topic, out var registrations))
+        if (string.IsNullOrWhiteSpace(topic) || _handlers.IsEmpty)
         {
             return;
         }
 
-        Registration[] snapshot;
-        lock (registrations)
+        // 先收集匹配的处理器快照，再按 (优先级降序, 精确订阅优先) 排序执行。
+        var matched = new List<(Registration Registration, bool Exact)>();
+        foreach (var (pattern, list) in _handlers)
         {
-            snapshot = registrations.ToArray();
+            if (!IsMatch(pattern, topic)) continue;
+
+            Registration[] snapshot;
+            lock (list)
+            {
+                snapshot = list.ToArray();
+            }
+
+            foreach (var r in snapshot)
+            {
+                matched.Add((r, string.Equals(pattern, topic, StringComparison.Ordinal)));
+            }
         }
 
-        foreach (var registration in snapshot)
+        if (matched.Count == 0) return;
+
+        foreach (var (registration, _) in matched
+                     .OrderByDescending(m => m.Registration.Priority)
+                     .ThenByDescending(m => m.Exact))
         {
-            if (ct.IsCancellationRequested)
-            {
-                return;
-            }
+            if (ct.IsCancellationRequested) return;
 
             try
             {
@@ -112,6 +142,59 @@ public sealed class PluginEventBus : IPluginEventBus
                 args.Error ??= ex.Message;
             }
         }
+    }
+
+    /// <summary>
+    /// 主题匹配：支持精确匹配与 <c>*</c> 单段通配、<c>**</c> 多段通配、以及结尾 <c>*</c> 匹配任意后缀。
+    /// 例如 <c>plugin.*</c> 匹配 <c>plugin.installed</c>。
+    /// </summary>
+    private static bool IsMatch(string pattern, string topic)
+    {
+        if (pattern == topic) return true;
+        if (pattern == "*" || pattern == "**") return true;
+        if (pattern.EndsWith(".*", StringComparison.Ordinal) && topic.StartsWith(pattern.AsSpan(0, pattern.Length - 2), StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return FastWildcard(pattern, topic);
+    }
+
+    /// <summary>简单 <c>*</c>/<c>?</c> 通配匹配，避免复杂正则的性能开销。</summary>
+    private static bool FastWildcard(string pattern, string value)
+    {
+        if (pattern.IndexOf('*') < 0 && pattern.IndexOf('?') < 0) return false;
+
+        var p = 0;
+        var v = 0;
+        var star = -1;
+        var mark = -1;
+
+        while (v < value.Length)
+        {
+            if (p < pattern.Length && (pattern[p] == '?' || pattern[p] == value[v]))
+            {
+                p++;
+                v++;
+            }
+            else if (p < pattern.Length && pattern[p] == '*')
+            {
+                star = p++;
+                mark = v;
+            }
+            else if (star >= 0)
+            {
+                p = star + 1;
+                v = ++mark;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        while (p < pattern.Length && pattern[p] == '*') p++;
+        return p == pattern.Length;
     }
 
     private sealed record Registration(PluginEventHandler Handler, int Priority, Guid Token);

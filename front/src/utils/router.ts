@@ -43,6 +43,15 @@ const router = createRouter({
             component: () => import("../views/PluginsView.vue")
         },
         {
+            path: "/ai",
+            component: () => import("../views/AiView.vue")
+        },
+        {
+            // AI 模式 = 内嵌 DSH（DeepSeek Harness）
+            path: "/dsh",
+            component: () => import("../views/DshView.vue")
+        },
+        {
             path: "/plugin/:id",
             component: () => import("../views/PluginDetailView.vue")
         },

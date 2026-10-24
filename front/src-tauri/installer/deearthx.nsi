@@ -15,7 +15,7 @@ RequestExecutionLevel admin
 
 ; ── 品牌信息 ──────────────────────────────────────────────
 !define PRODUCT_NAME         "DeEarthX V4"
-!define PRODUCT_VERSION      "4.0.1-beta"
+!define PRODUCT_VERSION      "4.0.1-beta3"
 !define PRODUCT_PUBLISHER    "DeEarthX-CE"
 !define PRODUCT_WEB_SITE     "https://github.com/DeEarthX-CE"
 !define PRODUCT_DIR_REGKEY   "Software\DeEarthX-CE\DeEarthX-V4"
@@ -106,7 +106,7 @@ InstallDir "$PROGRAMFILES64\DeEarthX-CE\DeEarthX V4"
 InstallDirRegKey HKLM "${PRODUCT_DIR_REGKEY}" ""
 
 ; ── 安装器版本信息 ────────────────────────────────────────
-VIProductVersion "4.0.1.0"
+VIProductVersion "4.0.1.3"
 VIAddVersionKey "ProductName"     "${PRODUCT_NAME}"
 VIAddVersionKey "CompanyName"     "${PRODUCT_PUBLISHER}"
 VIAddVersionKey "LegalCopyright"  "(c) 2025 DeEarthX-CE"

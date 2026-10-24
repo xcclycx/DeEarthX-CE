@@ -45,12 +45,10 @@ function copyBackendFiles(sourceDir, destDir, exeRename = null, exeFilename = "c
 }
 
 switch (args[0]) {
-    case "b2f": //backend to frontend (binaries/)
+    case "b2f": //backend to frontend (binaries/) —— 作为普通资源打包，core 与 DLL 同目录
         copyBackendFiles(
             "./backend-net/publish",
-            "./front/src-tauri/binaries",
-            "core-x86_64-pc-windows-msvc.exe",
-            "core.exe"
+            "./front/src-tauri/binaries"
         );
         break;
     case "b2t": //backend to target/release/
@@ -61,7 +59,7 @@ switch (args[0]) {
         break;
     case "b2r": //build to root
         const innoDir = "./front/src-tauri/target/release/bundle/inno";
-        const exePath = "./front/src-tauri/target/release/bundle/inno/DeEarthX-V4-Setup-4.0.1-beta.exe";
+        const exePath = "./front/src-tauri/target/release/bundle/inno/DeEarthX-V4-Setup-4.0.1-beta3.exe";
         const rootExePath = "./DeEarthX-V4_x64-setup.exe";
         const zipPath = "./DeEarthX-V4_x64-setup.zip";
 

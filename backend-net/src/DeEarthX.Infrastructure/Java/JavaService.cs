@@ -39,6 +39,18 @@ public sealed class JavaService : IJavaService
         try
         {
             var (exitCode, output) = await _processService.RunCaptureAsync($"{Quote(javaCmd)} -version", ct: ct).ConfigureAwait(false);
+
+            // 命令都找不到（shell 返回 127 / Windows 找不到文件）时直接判定未安装，
+            // 不伪装成“版本解析失败”。
+            if (exitCode == 127 || exitCode == 9009 ||
+                output.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
+                output.Contains("not recognized", StringComparison.OrdinalIgnoreCase) ||
+                output.Contains("No such file", StringComparison.OrdinalIgnoreCase))
+            {
+                _log.Info("未检测到 Java（命令不存在）");
+                return new JavaCheckResult(false, null, "Java not found");
+            }
+
             if (exitCode != 0 && string.IsNullOrWhiteSpace(output))
             {
                 _log.Error("Java 检查失败", new InvalidOperationException($"exit code {exitCode}"));
@@ -77,6 +89,43 @@ public sealed class JavaService : IJavaService
     {
         var javaPaths = new List<string>();
 
+        if (OperatingSystem.IsWindows())
+        {
+            DetectWindowsJava(javaPaths, ct);
+        }
+        else
+        {
+            DetectUnixJava(javaPaths, ct);
+        }
+
+        // PATH 查找：Windows 用 where，Unix 用 which。
+        try
+        {
+            var lookup = OperatingSystem.IsWindows() ? "where java" : "which -a java 2>/dev/null || true";
+            var (exitCode, pathOutput) = await _processService.RunCaptureAsync(lookup, ct: ct).ConfigureAwait(false);
+            if (exitCode == 0 && !string.IsNullOrWhiteSpace(pathOutput))
+            {
+                foreach (var line in pathOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var trimmed = line.Trim();
+                    if (!string.IsNullOrEmpty(trimmed) && !javaPaths.Contains(trimmed))
+                    {
+                        javaPaths.Add(trimmed);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // PATH 查找失败不影响已扫描到的结果。
+        }
+
+        return javaPaths.Distinct().ToList();
+    }
+
+    /// <summary>Windows：扫描 Program Files 下常见 JDK 安装目录。</summary>
+    private static void DetectWindowsJava(List<string> javaPaths, CancellationToken ct)
+    {
         var basePaths = new[]
         {
             @"C:\Program Files\Java\",
@@ -113,29 +162,91 @@ public sealed class JavaService : IJavaService
             }
             catch
             {
+                // 单个目录不可读时继续。
             }
         }
+    }
 
-        try
+    /// <summary>Linux/macOS：扫描常见 JDK 根目录 + JAVA_HOME + 包管理器安装位置。</summary>
+    private static void DetectUnixJava(List<string> javaPaths, CancellationToken ct)
+    {
+        // 候选根目录：其下每个子目录被视为一个 JDK home（含 bin/java）。
+        var roots = new List<string>
         {
-            var (exitCode, pathOutput) = await _processService.RunCaptureAsync("where java", ct: ct).ConfigureAwait(false);
-            if (exitCode == 0 && !string.IsNullOrWhiteSpace(pathOutput))
+            "/usr/lib/jvm",
+            "/usr/java",
+            "/opt/java",
+            "/opt/jdk",
+            "/opt/jdks",
+            "/usr/local/java",
+            "/usr/local/jdk",
+            "/home/linuxbrew/.linuxbrew/opt",
+        };
+
+        // macOS：JDK 实际 home 在 <vm>/Contents/Home。
+        if (OperatingSystem.IsMacOS())
+        {
+            roots.Add("/Library/Java/JavaVirtualMachines");
+        }
+
+        var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+        if (!string.IsNullOrWhiteSpace(javaHome))
+        {
+            roots.Add(javaHome);
+        }
+
+        var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(userHome))
+        {
+            roots.Add(Path.Combine(userHome, ".sdkman", "candidates", "java"));
+            roots.Add(Path.Combine(userHome, ".jdks"));
+            roots.Add(Path.Combine(userHome, ".local", "share", "jdks"));
+        }
+
+        foreach (var root in roots)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Directory.Exists(root))
             {
-                foreach (var line in pathOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                continue;
+            }
+
+            // JAVA_HOME 本身可能直接就是 JDK home。
+            AddJavaIfExists(root, javaPaths, isMac: OperatingSystem.IsMacOS());
+
+            try
+            {
+                foreach (var candidate in Directory.EnumerateDirectories(root))
                 {
-                    var trimmed = line.Trim();
-                    if (!string.IsNullOrEmpty(trimmed) && !javaPaths.Contains(trimmed))
-                    {
-                        javaPaths.Add(trimmed);
-                    }
+                    AddJavaIfExists(candidate, javaPaths, isMac: OperatingSystem.IsMacOS());
                 }
             }
+            catch
+            {
+                // 目录不可读时继续。
+            }
         }
-        catch
+    }
+
+    private static void AddJavaIfExists(string home, List<string> javaPaths, bool isMac)
+    {
+        // macOS 上 JDK home 在 Contents/Home。
+        var baseDir = isMac && !home.EndsWith("Home", StringComparison.Ordinal)
+            ? Path.Combine(home, "Contents", "Home")
+            : home;
+
+        var javaBin = Path.Combine(baseDir, "bin", "java");
+        if (File.Exists(javaBin) && !javaPaths.Contains(javaBin))
         {
+            javaPaths.Add(javaBin);
         }
 
-        return javaPaths.Distinct().ToList();
+        // 兜底：某些目录层级下 java 直接在 bin 下（如 /usr/lib/jvm/java-21-openjdk-amd64）。
+        var altBin = Path.Combine(home, "bin", "java");
+        if (File.Exists(altBin) && !javaPaths.Contains(altBin))
+        {
+            javaPaths.Add(altBin);
+        }
     }
 
     private static string Quote(string value)

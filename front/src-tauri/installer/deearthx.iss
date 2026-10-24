@@ -4,7 +4,7 @@
 ; ============================================================
 
 #define AppName        "DeEarthX V4"
-#define AppVersion     "4.0.1-beta"
+#define AppVersion     "4.0.1-beta3"
 #define AppPublisher   "DeEarthX-CE"
 #define AppURL         "https://github.com/DeEarthX-CE"
 #define AppExeName     "dex-v4-ui.exe"
@@ -32,7 +32,7 @@ PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExeName}
-VersionInfoVersion=4.0.1.0
+VersionInfoVersion=4.0.1.3
 VersionInfoProductName={#AppName}
 VersionInfoCompany={#AppPublisher}
 VersionInfoCopyright=(c) 2025 DeEarthX-CE

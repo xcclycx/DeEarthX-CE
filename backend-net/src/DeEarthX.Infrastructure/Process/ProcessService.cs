@@ -123,18 +123,43 @@ public sealed class ProcessService : IProcessService
 
     private static ProcessStartInfo BuildStartInfo(string command, string? workingDir, bool redirect)
     {
-        var psi = new ProcessStartInfo
+        // 命令串需要 shell 解释（管道、重定向、内建命令等），因此按平台选择 shell：
+        //   Windows -> cmd.exe /c
+        //   Unix    -> /bin/sh -c（改用 ArgumentList 传参，避免命令里的空格/引号被二次解析）
+        ProcessStartInfo psi;
+
+        if (OperatingSystem.IsWindows())
         {
-            FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe",
-            Arguments = $"/c {command}",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            RedirectStandardOutput = redirect,
-            RedirectStandardError = redirect,
-            StandardOutputEncoding = System.Text.Encoding.UTF8,
-            StandardErrorEncoding = System.Text.Encoding.UTF8
-        };
+            psi = new ProcessStartInfo
+            {
+                FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe",
+                Arguments = $"/c {command}",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = redirect,
+                RedirectStandardError = redirect,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardErrorEncoding = System.Text.Encoding.UTF8
+            };
+        }
+        else
+        {
+            psi = new ProcessStartInfo
+            {
+                FileName = "/bin/sh",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = redirect,
+                RedirectStandardError = redirect,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardErrorEncoding = System.Text.Encoding.UTF8
+            };
+
+            // ArgumentList：-c 后整串命令作为一个参数，不会被再次按空格拆分。
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(command);
+        }
 
         if (!string.IsNullOrEmpty(workingDir))
         {

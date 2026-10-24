@@ -4,7 +4,7 @@
 
     <a-card class="card-shadow" :loading="loading">
       <a-form layout="vertical" style="max-width: 600px">
-        <a-divider orientation="right"><span style="font-weight:700;background:linear-gradient(135deg,#000000);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">注册设置</span></a-divider>
+        <a-divider orientation="right"><span style="font-weight:700;">注册设置</span></a-divider>
 
         <a-form-item label="开放注册">
           <a-switch
@@ -20,7 +20,7 @@
           <a-checkbox-group v-model:value="defaultPermissions" :options="permissionOptions" />
         </a-form-item>
 
-        <a-divider orientation="right"><span style="font-weight:700;background:linear-gradient(135deg,#000000);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">SMTP 邮箱服务</span></a-divider>
+        <a-divider orientation="right"><span style="font-weight:700;">SMTP 邮箱服务</span></a-divider>
 
         <a-form-item label="启用 SMTP">
           <a-switch
@@ -50,7 +50,7 @@
           </a-form-item>
         </template>
 
-        <a-divider orientation="right"><span style="font-weight:700;background:linear-gradient(135deg,#000000);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">开发者设置</span></a-divider>
+        <a-divider orientation="right"><span style="font-weight:700;">开发者设置</span></a-divider>
         
         <a-form-item label="开发者申请需要审核">
           <a-switch

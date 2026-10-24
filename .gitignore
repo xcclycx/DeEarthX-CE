@@ -12,6 +12,35 @@ dist
 dist-ssr
 *.local
 
+# 本地构建环境缓存（dotnet/pnpm 重定向目录 + 构建产物）
+.pnpm-store
+.nuget/
+.dotnet-cli/
+.xdg-runtime/
+.tmp/
+.cargo/
+.cache/
+backend-net/artifacts/
+backend-net/obj/
+backend-net/bin/
+
+# Tauri 构建产物（target/）
+front/src-tauri/target/
+front/dist/
+
+.build/node/*
+
+
+# 内嵌 AI 运行时（scripts/embed-dsh.mjs 生成，体积大，不入库）
+front/src-tauri/resources/dsh/
+front/src-tauri/resources/node/
+
+# 构建产物（scripts/collect-artifacts.mjs 汇总到项目根目录）
+*.deb
+*.rpm
+*.AppImage
+*.tar.gz
+
 # Editor directories and files
 .vscode/*
 .uploads/*
@@ -38,6 +67,9 @@ package-lock.json
 
 # .NET publish output
 backend-net/publish/
+
+# 增量构建缓存（由 scripts/build.mjs 维护）
+.build-cache.json
 
 # Plugin runtime data (user-authored plugins and their saved configs)
 backend-net/src/DeEarthX.Web/plugins/
@@ -78,5 +110,9 @@ apphost
 
 # Database
 *.db
+
+# Galaxy 运行时自动生成的强随机 JWT 密钥（勿提交）
+galaxy-secret.key
+*.tsbuildinfo
 
 galaxy/docs/

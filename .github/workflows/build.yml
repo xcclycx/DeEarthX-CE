@@ -118,3 +118,39 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-cross-platform:
+    name: Build Cross-Platform (增量并行)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+
+      - name: Install zip (Windows 产物 .zip 打包依赖)
+        run: sudo apt-get update && sudo apt-get install -y zip
+
+      - name: Cross-platform incremental build
+        run: node scripts/build.mjs
+
+      - name: Upload cross-platform artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeEarthX-Core-${{ github.ref_name }}-cross-platform
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/manifest.json
