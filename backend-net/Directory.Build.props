@@ -6,6 +6,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
 
+    <!-- 后端版本号：必须与根/front package.json、tauri.conf.json、Cargo.toml、
+         front/public/version.json 等发布版本字段保持一致（见 AGENTS.md §5.1）。
+         /version 接口据此返回真实版本（P9/L9），避免前后端版本判断失真。 -->
+    <Version>4.1.0-beta1</Version>
+    <InformationalVersion>4.1.0-beta1</InformationalVersion>
+    <!-- /version 返回干净的发布版本号，不追加 git commit 后缀，便于前端做版本比对。 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+
     <!-- 运行时性能优化：服务端 GC（吞吐优先）、并发 GC、分层 PGO。
          这些是 .NET 标准推荐项，对长驻后端进程有明显吞吐提升。 -->
     <ServerGarbageCollection>true</ServerGarbageCollection>

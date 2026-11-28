@@ -1,0 +1,1 @@
+import{a as t,o as a,b as s,e as n,j as r,t as c,f as l}from"./index-CUw6ioXY.js";const i=t({__name:"ModTag",props:{ok:{type:Boolean}},setup(o){return(p,_)=>{const e=l("a-tag");return a(),s(e,{color:o.ok?"success":"error",style:{margin:"0"}},{default:n(()=>[r(c(o.ok?"✓ 合规":"✗ 不合规"),1)]),_:1},8,["color"])}}});export{i as _};

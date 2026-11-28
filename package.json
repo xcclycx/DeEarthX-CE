@@ -1,6 +1,6 @@
 {
   "name": "deearthx-v4",
-  "version": "4.0.1-beta3",
+  "version": "4.1.0-beta1",
   "description": "main",
   "repository": {
     "type": "git",
@@ -25,7 +25,8 @@
     "build:dist:tauri": "node scripts/build.mjs --with-tauri",
     "build:backend": "node scripts/build.mjs linux-runtime linux-standalone windows-runtime windows-standalone",
     "build:with-runtime": "node scripts/build-desktop.mjs",
-    "build:no-runtime": "node scripts/build-desktop.mjs --no-node"
+    "build:no-runtime": "node scripts/build-desktop.mjs --no-node",
+    "sync:galaxy-web": "node scripts/sync-galaxy-web.mjs"
   },
   "devDependencies": {
     "archiver": "^7.0.1"

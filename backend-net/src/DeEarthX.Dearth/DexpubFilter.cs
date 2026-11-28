@@ -117,7 +117,7 @@ public sealed class DexpubFilter : IBatchFilterStrategy
         }
         catch (Exception ex)
         {
-            _log.Error("Dexpub 检查失败", ex);
+            _log.Warn($"Dexpub 检查失败（外部依赖不可达，已跳过）: {ex.Message}");
         }
 
         return (client, server);

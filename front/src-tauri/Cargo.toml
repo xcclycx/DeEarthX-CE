@@ -1,6 +1,6 @@
 [package]
 name = "dex-v4-ui"
-version = "4.0.1-beta3"
+version = "4.1.0-beta1"
 description = "DeEarthX V4 - Minecraft整合包服务端制作工具"
 authors = ["Tianpao"]
 edition = "2021"

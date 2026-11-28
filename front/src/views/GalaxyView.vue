@@ -110,6 +110,7 @@ import { UploadOutlined, InboxOutlined, SendOutlined } from '@ant-design/icons-v
 import { message, Modal } from 'ant-design-vue';
 import type { UploadFile, UploadProps } from 'ant-design-vue';
 import { useI18n } from 'vue-i18n';
+import { API_BASE } from '../utils/api';
 
 const { t } = useI18n();
 
@@ -172,7 +173,7 @@ const handleUpload = async () => {
     try {
         await new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
-            xhr.open('POST', 'http://localhost:37019/galaxy/upload', true);
+            xhr.open('POST', `${API_BASE}/galaxy/upload`, true);
 
             xhr.upload.addEventListener('progress', (event) => {
                 if (event.lengthComputable) {
@@ -239,11 +240,11 @@ const handleSubmit = () => {
         onOk: async () => {
             submitting.value = true;
             try {
-                const apiUrl = modType.value === 'client'
-                    ? 'http://localhost:37019/galaxy/submit/client'
-                    : 'http://localhost:37019/galaxy/submit/server';
+                const submitUrl = modType.value === 'client'
+                    ? `${API_BASE}/galaxy/submit/client`
+                    : `${API_BASE}/galaxy/submit/server`;
 
-                const response = await fetch(apiUrl, {
+                const response = await fetch(submitUrl, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',

@@ -71,6 +71,7 @@ public sealed class ConfigService : IConfigService
         {
             try
             {
+                PreserveEnvOverriddenFields(config);
                 WriteInternal(config);
                 _cache = config;
                 _log.Info("Config file written successfully");
@@ -79,6 +80,67 @@ public sealed class ConfigService : IConfigService
             {
                 _log.Error("写入配置文件失败", ex);
             }
+        }
+    }
+
+    /// <summary>
+    /// 环境变量覆盖只影响运行时，不应被持久化。
+    ///
+    /// Get() 返回的是 ApplyEnvironmentOverrides 之后的生效值；前端「读取-修改-写回」时
+    /// 会把临时覆盖值（如 DEEARTHX_PORT/DEEARTHX_HOST）固化进 config.json，导致下次
+    /// 默认启动的端口/绑定地址被改变（P6）。这里在落盘前，把「存在对应环境变量」的
+    /// 字段回填为原持久值。
+    /// </summary>
+    private void PreserveEnvOverriddenFields(DeEarthXConfig config)
+    {
+        DeEarthXConfig persisted;
+        try
+        {
+            persisted = File.Exists(ConfigPath)
+                ? JsonSerializer.Deserialize<DeEarthXConfig>(File.ReadAllText(ConfigPath), DeEarthXJsonOptions.Default)
+                  ?? DeEarthXConfig.CreateDefault()
+                : DeEarthXConfig.CreateDefault();
+        }
+        catch
+        {
+            // 原文件损坏时无法判断「原值」，保持传入值不动（本次写入会修复文件）。
+            return;
+        }
+
+        var defaults = DeEarthXConfig.CreateDefault();
+        if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_PORT")))
+            config.Port = persisted.Port ?? defaults.Port;
+        if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_HOST")))
+            config.Host = persisted.Host ?? defaults.Host;
+        if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_JAVA_PATH")))
+            config.JavaPath = persisted.JavaPath;
+        if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_OAF")))
+            config.Oaf = persisted.Oaf;
+        if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_AUTO_ZIP")))
+            config.AutoZip = persisted.AutoZip;
+
+        if (config.Mirror is not null && persisted.Mirror is not null)
+        {
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_MIRROR_BMCLAPI")))
+                config.Mirror.Bmclapi = persisted.Mirror.Bmclapi;
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_MIRROR_MCIMIRROR")))
+                config.Mirror.Mcimirror = persisted.Mirror.Mcimirror;
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_MIRROR_MCIMIRROR_MODRINTH_ONLY")))
+                config.Mirror.McimirrorModrinthOnly = persisted.Mirror.McimirrorModrinthOnly;
+        }
+
+        if (config.Filter is not null && persisted.Filter is not null)
+        {
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_FILTER_HASHES")))
+                config.Filter.Hashes = persisted.Filter.Hashes;
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_FILTER_DEXPUB")))
+                config.Filter.Dexpub = persisted.Filter.Dexpub;
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_FILTER_MIXINS")))
+                config.Filter.Mixins = persisted.Filter.Mixins;
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_FILTER_MODRINTH")))
+                config.Filter.Modrinth = persisted.Filter.Modrinth;
+            if (!string.IsNullOrEmpty(GetRawEnv("DEEARTHX_FILTER_MCMOD")))
+                config.Filter.McmodFilter = persisted.Filter.McmodFilter;
         }
     }
 

@@ -8,6 +8,7 @@ import { SelectProps } from 'ant-design-vue/es/vc-select';
 import { useI18n } from 'vue-i18n';
 import { getProgressState, getProgressSocket, getExistingSocket, resetProgressState } from '../stores/progressStore';
 import type { Socket } from 'socket.io-client';
+import PreflightPanel from '../components/PreflightPanel.vue';
 
 const { t } = useI18n();
 
@@ -44,6 +45,13 @@ const stepItems = computed<Required<StepsProps>['items']>(() => {
 
 // 文件上传相关
 const uploadedFiles = ref<UploadFile[]>([]);
+
+// Tauri 2 的 File 对象可能带真实本地路径，用于开服前检查读取整合包；
+// 纯浏览器环境没有 path，退化为只检查其他项。
+const selectedArchivePath = computed(() => {
+    const file = uploadedFiles.value[0]?.originFileObj as (File & { path?: string }) | undefined;
+    return typeof file?.path === 'string' ? file.path : '';
+});
 const uploadDisabled = ref(false);
 const startButtonDisabled = ref(false);
 const selectedFileName = ref<string>('');
@@ -883,6 +891,9 @@ onUnmounted(() => {
                 </div>
                 <div v-if="selectedMode === 'server'" class="tw:text-xs tw:text-gray-500 tw:mt-2">
                     {{ t('home.template_selected') }}: {{ currentTemplateName }}
+                </div>
+                <div class="tw:w-full tw:max-w-md">
+                    <PreflightPanel :archive-path="selectedArchivePath" />
                 </div>
                 <a-button :disabled="startButtonDisabled" type="primary" @click="handleStartProcess"
                     style="margin-top: 6px">

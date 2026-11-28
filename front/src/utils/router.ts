@@ -39,6 +39,11 @@ const router = createRouter({
             component: () => import("../views/DownloadView.vue")
         },
         {
+            // 转换记录（SUG-2）：每次制作的元数据与优化摘要。
+            path: "/history",
+            component: () => import("../views/HistoryView.vue")
+        },
+        {
             path: "/plugins",
             component: () => import("../views/PluginsView.vue")
         },

@@ -16,7 +16,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const url: string = error.config?.url ?? ''
+    // 登录/注册失败会返回真实 4xx：这里不能跳转，否则错误提示会被整页刷新吞掉。
+    const isAuthEntry = url.includes('/auth/login') || url.includes('/auth/register')
+    if (error.response?.status === 401 && !isAuthEntry) {
       localStorage.removeItem('token')
       window.location.href = '/login'
     }

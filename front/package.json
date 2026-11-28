@@ -1,7 +1,7 @@
 {
   "name": "dex-v4-ui",
   "private": true,
-  "version": "4.0.1-beta3",
+  "version": "4.1.0-beta1",
   "type": "module",
   "scripts": {
     "dev": "vite",

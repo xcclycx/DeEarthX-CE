@@ -169,12 +169,11 @@ DeEarthX V4 是一个 **Windows 桌面应用**，帮你快速把客户端整合�
 DeEarthX-CE/
 ├── backend-net/              # .NET 后端
 │   ├── src/
-│   │   ├── DeEarthX.Web/     # ASP.NET Core 入口 (端口 37019)
+│   │   ├── DeEarthX.Web/     # ASP.NET Core 入口 (端口 37019；含 Ai/ 与 Dsh/ 模块)
 │   │   ├── DeEarthX.Core/    # 核心抽象与配置
 │   │   ├── DeEarthX.Dearth/  # 模组过滤引擎
 │   │   ├── DeEarthX.Dex/     # Dex 服务
 │   │   ├── DeEarthX.Galaxy/  # Galaxy 服务
-│   │   ├── DeEarthX.Guardian/# AI 崩溃检测 & 安全执行
 │   │   ├── DeEarthX.Infrastructure/ # 基础设施 (下载/加密/Java/ZIP)
 │   │   ├── DeEarthX.ModLoader/      # 模组加载器 (Forge/Fabric/NeoForge)
 │   │   ├── DeEarthX.Platform/       # 平台适配 (CurseForge/Modrinth)
@@ -188,6 +187,8 @@ DeEarthX-CE/
 │   │   ├── installer/        # Inno Setup 脚本
 │   │   └── binaries/         # 后端 EXE/DLL (构建时复制)
 │   └── scripts/              # 构建脚本
+├── galaxy/                   # Galaxy 社区服务端 + Web 前端
+├── scripts/                  # 构建 / DSH 内嵌 / 产物同步脚本
 ├── IS6/                      # Inno Setup 6 编译器
 ├── .build/                   # 构建工具 (UPX 等)
 ├── b2f.js                    # 构建辅助脚本
@@ -539,7 +540,7 @@ fuser -k 37019/tcp
 ss -tln | grep 37019
 
 # 3. 安装 beta3
-sudo dpkg -i ~/DeEarthX-CE/DeEarthX-V4_4.0.1-beta3_amd64.deb
+sudo dpkg -i ~/DeEarthX-CE/DeEarthX-V4_4.1.0-beta1_amd64.deb
 
 # 4. 启动（从应用菜单或命令）
 dex-v4-ui

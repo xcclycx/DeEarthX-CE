@@ -59,7 +59,7 @@ switch (args[0]) {
         break;
     case "b2r": //build to root
         const innoDir = "./front/src-tauri/target/release/bundle/inno";
-        const exePath = "./front/src-tauri/target/release/bundle/inno/DeEarthX-V4-Setup-4.0.1-beta3.exe";
+        const exePath = "./front/src-tauri/target/release/bundle/inno/DeEarthX-V4-Setup-4.1.0-beta1.exe";
         const rootExePath = "./DeEarthX-V4_x64-setup.exe";
         const zipPath = "./DeEarthX-V4_x64-setup.zip";
 

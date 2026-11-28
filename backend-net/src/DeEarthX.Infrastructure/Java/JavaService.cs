@@ -42,10 +42,19 @@ public sealed class JavaService : IJavaService
 
             // 命令都找不到（shell 返回 127 / Windows 找不到文件）时直接判定未安装，
             // 不伪装成“版本解析失败”。
-            if (exitCode == 127 || exitCode == 9009 ||
+            // Windows 在中文/其他语言下不会输出 "not found"，而是
+            // «'java' 不是内部或外部命令…» / «系统找不到指定的文件» 等本地化文本，
+            // 退出码也不一定是 9009（cmd 下常为 1），因此这里同时做文本与退出码判断。
+            var notFoundText =
                 output.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
                 output.Contains("not recognized", StringComparison.OrdinalIgnoreCase) ||
-                output.Contains("No such file", StringComparison.OrdinalIgnoreCase))
+                output.Contains("No such file", StringComparison.OrdinalIgnoreCase) ||
+                output.Contains("不是内部或外部命令", StringComparison.Ordinal) ||
+                output.Contains("系统找不到", StringComparison.Ordinal) ||
+                output.Contains("is not recognized", StringComparison.OrdinalIgnoreCase) ||
+                output.Contains("command not found", StringComparison.OrdinalIgnoreCase);
+
+            if (exitCode == 127 || exitCode == 9009 || exitCode == 1 && notFoundText || notFoundText)
             {
                 _log.Info("未检测到 Java（命令不存在）");
                 return new JavaCheckResult(false, null, "Java not found");
@@ -64,6 +73,13 @@ public sealed class JavaService : IJavaService
 
             if (!versionMatch.Success)
             {
+                // 拿不到版本号且命令非 0 退出 → 当作未安装，而不是“存在但解析失败”。
+                if (exitCode != 0)
+                {
+                    _log.Info("未检测到 Java（命令执行失败）");
+                    return new JavaCheckResult(false, null, "Java not found");
+                }
+
                 return new JavaCheckResult(true, null, "解析 Java 版本失败");
             }
 

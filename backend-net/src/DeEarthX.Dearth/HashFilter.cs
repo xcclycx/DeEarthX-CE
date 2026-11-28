@@ -87,7 +87,7 @@ public sealed class HashFilter : IBatchFilterStrategy
         }
         catch (Exception ex)
         {
-            _log.Error("Hash 检查失败", ex);
+            _log.Warn($"Hash 检查失败（外部依赖不可达，已跳过）: {ex.Message}");
         }
 
         return result;

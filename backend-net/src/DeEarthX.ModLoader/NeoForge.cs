@@ -43,9 +43,21 @@ public sealed class NeoForge : IXModLoader
         await InstallerAsync(ct).ConfigureAwait(false);
 
         var jarName = GetInstallerJarName();
+
+        // 安装器自身不读取应用的镜像配置，会直接连 maven.neoforged.net 下载依赖；
+        // 该域名在部分网络环境不可达，先按应用镜像预取依赖，避免安装器联网失败。
+        await InstallerDependencyPrefetcher.PrefetchAsync(
+            Path.Combine(_path, jarName),
+            _path,
+            _downloadService,
+            _configService,
+            _log,
+            "NeoForge",
+            ct).ConfigureAwait(false);
+
         var installCmd = $"java -jar {jarName} --installServer";
         _log.Info($"NeoForge 执行安装: {installCmd}");
-        await _processService.RunAsync(installCmd, _path, ct).ConfigureAwait(false);
+        await InstallerFailureDiagnostics.RunInstallerAsync(_processService, installCmd, _path, jarName, ct).ConfigureAwait(false);
     }
 
     public async Task InstallerAsync(CancellationToken ct = default)

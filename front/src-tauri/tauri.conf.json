@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DeEarthX-V4",
-  "version": "4.0.1-beta3",
+  "version": "4.1.0-beta1",
   "identifier": "top.tianpao.dex-v4-ui",
   "build": {
     "beforeDevCommand": "npm run dev",

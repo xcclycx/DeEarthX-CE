@@ -26,7 +26,10 @@ using Microsoft.AspNetCore.ResponseCompression;
 
 using DeEarthX.Web;
 using DeEarthX.Web.Ai;
+using DeEarthX.Web.Diagnostics;
 using DeEarthX.Web.Dsh;
+using DeEarthX.Web.History;
+using DeEarthX.Web.Preflight;
 
 // core.exe 的 config.json、plugins、instance、templates、logs 等全部相对「进程工作目录」解析
 // （见 AppDirectoryProvider：默认走 CWD 分支），而进程工作目录由启动方式决定，
@@ -49,6 +52,8 @@ builder.Services.AddDeEarthXTemplates();
 builder.Services.AddDeEarthXDex();
 builder.Services.AddAiMode();
 builder.Services.AddDshMode();
+builder.Services.AddPreflight();
+builder.Services.AddDiagnosticBundle();
 
 builder.Services.AddSingleton<DownloadVersionService>();
 
@@ -61,7 +66,23 @@ builder.Services.AddResponseCompression(o =>
 });
 
 builder.Services.AddCors(o => o.AddDefaultPolicy(b => b
-    .SetIsOriginAllowed(_ => true)
+    .SetIsOriginAllowed(origin =>
+    {
+        // 只放行本机来源与 Tauri 桌面壳来源：
+        // - 无 Origin 头 = 非浏览器请求（curl/本地进程），保持放行；
+        // - "null" = file:// / 自定义协议的不透明来源（部分 WebView 会这样上报）；
+        // - localhost/127.0.0.1/::1 任意端口 = Vite dev(9888) 与本地调试；
+        // - tauri.localhost / tauri:// = Tauri 2 桌面 WebView。
+        // 其它外部网页来源一律拒绝，避免本地无认证 API 被任意网页跨域读写（P5）。
+        if (string.IsNullOrEmpty(origin)) return true;
+        if (origin == "null") return true;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (uri.Host == "127.0.0.1" || uri.Host == "::1") return true;
+        if (uri.Host.Equals("tauri.localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (uri.Scheme.Equals("tauri", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    })
     .AllowAnyHeader()
     .AllowAnyMethod()
     .AllowCredentials()));
@@ -102,6 +123,37 @@ app.Use(async (ctx, next) =>
             ctx.Response.StatusCode = 499;
         }
     }
+    catch (Microsoft.AspNetCore.Http.BadHttpRequestException bad)
+    {
+        // 请求体超过 Kestrel/表单上限（例如超大整合包重复上传）不是内部错误：
+        // 用 413 + 明确提示返回，并降级为 WARN，避免污染错误记录、弹“程序错误”。
+        var logger = ctx.RequestServices.GetRequiredService<ILogService>();
+        logger.Warn($"请求体过大被拒绝: {ctx.Request.Method} {ctx.Request.Path}（{bad.Message}）");
+        if (ctx.Response.HasStarted) return;
+        ctx.Response.StatusCode = 413;
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        await ctx.Response.WriteAsJsonAsync(new
+        {
+            status = 413,
+            message = "上传内容超过服务端上限（2 GB），请改用「下载」页的分片上传，或先在本地压缩后再提交。",
+        });
+    }
+    catch (System.Text.Json.JsonException)
+    {
+        // 请求体不是合法 JSON：属于客户端输入错误，用 400 明确反馈；
+        // 不回显 .NET 异常原文（含 LineNumber/BytePosition），也不记为 Error
+        // （Error 会进入「程序错误」环形缓冲并让桌面端弹提醒，P1）。
+        var logger = ctx.RequestServices.GetRequiredService<ILogService>();
+        logger.Info($"请求体 JSON 解析失败: {ctx.Request.Method} {ctx.Request.Path}");
+        if (ctx.Response.HasStarted) return;
+        ctx.Response.StatusCode = 400;
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        await ctx.Response.WriteAsJsonAsync(new
+        {
+            status = 400,
+            message = "请求体不是合法的 JSON",
+        });
+    }
     catch (Exception ex)
     {
         var logger = ctx.RequestServices.GetRequiredService<ILogService>();
@@ -126,6 +178,9 @@ RegisterRoutes(app, jsonOpts);
 app.MapAiRoutes(jsonOpts);
 app.MapAiProxyRoutes(jsonOpts);
 app.MapDshRoutes(jsonOpts);
+app.MapPreflightRoutes(jsonOpts);
+app.MapDiagnosticRoutes(jsonOpts);
+app.MapHistoryRoutes(jsonOpts);
 
 var configService = app.Services.GetRequiredService<IConfigService>();
 var config = configService.Get();
@@ -264,15 +319,29 @@ static void RegisterRoutes(WebApplication app, JsonSerializerOptions jsonOpts)
     {
         // 不要缓存：UI 需要用这个接口判断端口上是哪个后端实例（版本/路径是否匹配）。
         ctx.Response.Headers["Cache-Control"] = "no-store";
+
+        // 版本/构建时间取自程序集元数据，而不是硬编码 + 当前时间（L9）：
+        // 便于 UI 判断端口上运行的 core 是否与当前安装包/UI 配套。
+        var entry = System.Reflection.Assembly.GetEntryAssembly();
+        var version = entry?
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion
+            ?? entry?.GetName().Version?.ToString()
+            ?? "0.0.0";
+        var buildTime = entry is not null && !string.IsNullOrEmpty(entry.Location) && File.Exists(entry.Location)
+            ? File.GetLastWriteTimeUtc(entry.Location).ToString("o")
+            : string.Empty;
+
         return Results.Json(new
         {
             status = 200,
-            version = "1.0.0",
+            version,
             name = "DeEarthX.Core",
             pid = Environment.ProcessId,
             // 进程可执行文件的真实路径：UI 据此判断占用端口的后端是不是自己该用的那个副本。
             processPath = Environment.ProcessPath ?? string.Empty,
-            buildTime = DateTime.UtcNow.ToString("o")
+            buildTime
         }, jsonOpts);
     });
 
@@ -800,6 +869,13 @@ static void RegisterTemplateRoutes(WebApplication app, JsonSerializerOptions jso
             var bytes = await tm.ExportZipAsync(id, ct);
             return Results.File(bytes, "application/zip", $"template-{id}.zip");
         }
+        catch (DirectoryNotFoundException)
+        {
+            // 「模板不存在」是资源缺失而不是服务端故障：与 DELETE /templates/{id}
+            // 的既有 404 语义保持一致（P2）。
+            log.Info($"模板不存在，导出被拒绝: {id}");
+            return Results.Json(new { status = 404, message = "模板不存在" }, jsonOpts, null, 404);
+        }
         catch (Exception ex)
         {
             log.Error("导出模板失败", ex);
@@ -867,7 +943,7 @@ static void RegisterTemplateRoutes(WebApplication app, JsonSerializerOptions jso
             // 模板商店是外部依赖，随时可能迁移或拒绝访问（例如整站 403）。
             // 那是上游故障、不是本服务的内部错误，用 502 表达并把原因带回前端，
             // 而不是笼统地抛 500。
-            log.Error("获取模板商店失败", ex);
+            log.Warn($"获取模板商店失败（外部依赖）: {ex.Message}");
             return Results.Json(
                 new { status = 502, message = "模板商店暂时不可用，请稍后重试", detail = ex.Message },
                 jsonOpts, null, 502);
@@ -1096,7 +1172,7 @@ static void RegisterPluginRoutes(WebApplication app, JsonSerializerOptions jsonO
         }
     });
 
-    app.MapPost("/plugins/install", async (HttpRequest req, CancellationToken ct) =>
+    app.MapPost("/plugins/install", async (HttpRequest req, IAppDirectoryProvider appDirs, CancellationToken ct) =>
     {
         var form = await req.ReadFormAsync(ct);
         var file = form.Files.FirstOrDefault();
@@ -1110,7 +1186,15 @@ static void RegisterPluginRoutes(WebApplication app, JsonSerializerOptions jsonO
         {
             await using var ms = new MemoryStream();
             await file.CopyToAsync(ms, ct);
-            var result = await pm.InstallSmartAsync(ms.ToArray(), ct);
+            var bytes = ms.ToArray();
+
+            // 先识别「DSH 插件」（package.json / cordis.patch.yml，没有 manifest.json）。
+            // 这类插件属于 AI 模式的 DSH，应装进 DSH 而不是普通插件目录。
+            var dshPlugin = DshPluginInstaller.TryInstall(bytes, appDirs.GetAppDirectory(), out var dshMessage);
+            if (dshPlugin)
+                return Results.Json(new { status = 200, message = dshMessage, data = new { dsh = true } }, jsonOpts);
+
+            var result = await pm.InstallSmartAsync(bytes, ct);
             if (result.RequirePassword)
                 return Results.Json(new { status = 400, message = "需要密码解密", requirePassword = true }, jsonOpts);
             if (result.PluginId is null)
@@ -1119,6 +1203,18 @@ static void RegisterPluginRoutes(WebApplication app, JsonSerializerOptions jsonO
         }
         catch (Exception ex)
         {
+            // 用户装错包（例如把整合包/普通压缩包当插件）属于输入问题，用 400 明确告知；
+            // 只有真正的内部故障才记 ERROR，避免每次误操作都刷一条“程序错误”。
+            if (ex.Message.Contains("manifest.json", StringComparison.OrdinalIgnoreCase))
+            {
+                log.Warn($"安装插件被拒绝（缺少 manifest.json）: {ex.Message}");
+                return Results.Json(new
+                {
+                    status = 400,
+                    message = "这个压缩包不是 DeEarthX 插件（缺少 manifest.json）。如果它是 DSH 插件，请确认包含 package.json；其他整合包请到「提交/下载」页导入。",
+                }, jsonOpts, null, 400);
+            }
+
             log.Error("安装插件失败", ex);
             return Results.Json(new { status = 500, message = $"安装插件失败: {ex.Message}" }, jsonOpts, null, 500);
         }

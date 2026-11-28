@@ -17,6 +17,9 @@ public static class ServiceCollectionExtensions
         // 日志查看与导出。
         services.AddSingleton<LogFileService>();
 
+        // 转换记录（SUG-2）：每次制作的元数据与优化摘要。
+        services.AddSingleton<ConversionHistoryStore>();
+
         return services;
     }
 }

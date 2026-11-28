@@ -1,7 +1,7 @@
 /**
  * AI 模式前端 API 封装。
  *
- * 后端接口（均相对 http://localhost:37019）：
+ * 后端接口（均经 VITE_API_HOST/VITE_API_PORT 派生的 API_BASE，默认 localhost:37019）：
  *   GET  /ai/config                  读取配置（ApiKey 只回显是否存在）
  *   PUT  /ai/config                  保存配置
  *   GET  /ai/models                  拉取当前来源的模型清单

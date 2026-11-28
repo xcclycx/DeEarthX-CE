@@ -155,12 +155,11 @@ Built-in download mirrors:
 DeEarthX-CE/
 ├── backend-net/              # .NET backend
 │   ├── src/
-│   │   ├── DeEarthX.Web/     # ASP.NET Core entry (port 37019)
+│   │   ├── DeEarthX.Web/     # ASP.NET Core entry (port 37019; includes Ai/ and Dsh/ modules)
 │   │   ├── DeEarthX.Core/    # Core abstractions & config
 │   │   ├── DeEarthX.Dearth/  # Mod filtering engine
 │   │   ├── DeEarthX.Dex/     # Dex service
 │   │   ├── DeEarthX.Galaxy/  # Galaxy service
-│   │   ├── DeEarthX.Guardian/# AI crash detection & safe execution
 │   │   ├── DeEarthX.Infrastructure/ # Infra (download/crypto/Java/ZIP)
 │   │   ├── DeEarthX.ModLoader/      # Mod loaders (Forge/Fabric/NeoForge)
 │   │   ├── DeEarthX.Platform/       # Platform adapters (CurseForge/Modrinth)
@@ -174,6 +173,8 @@ DeEarthX-CE/
 │   │   ├── installer/        # Inno Setup script
 │   │   └── binaries/         # Backend EXE/DLL (copied at build)
 │   └── scripts/              # Build scripts
+├── galaxy/                   # Galaxy community server + web frontend
+├── scripts/                  # Build / DSH embedding / artifact sync scripts
 ├── IS6/                      # Inno Setup 6 compiler
 ├── .build/                   # Build tools (UPX etc.)
 ├── b2f.js                    # Build helper script

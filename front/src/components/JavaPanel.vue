@@ -14,9 +14,16 @@ interface JavaInfo {
   majorVersion?: number;
 }
 
+/**
+ * 后端 /java/detect 目前返回字符串数组（Java 可执行文件路径）。
+ * 为兼容未来可能返回的对象数组，这里统一归一化为 JavaInfo，避免界面只显示「—」。
+ */
+type JavaDetectItem = string | JavaInfo;
+
 const versions = ref<JavaInfo[]>([]);
 const loading = ref(false);
 const error = ref('');
+const detected = ref(false);
 
 /**
  * 检测系统中的 Java。
@@ -28,8 +35,12 @@ async function detect() {
   loading.value = true;
   error.value = '';
   try {
-    const response = await get<{ status: number; data: JavaInfo[] }>('/java/detect', 30000);
-    versions.value = response.data || [];
+    const response = await get<{ status: number; data: JavaDetectItem[] }>('/java/detect', 30000);
+    // 兼容 string[]（当前后端契约）与对象数组（未来契约）。
+    versions.value = (response.data || []).map((item) =>
+      typeof item === 'string' ? { path: item } : item
+    );
+    detected.value = true;
     if (versions.value.length === 0) {
       error.value = t('setting.java_not_found');
     } else {
@@ -48,7 +59,11 @@ function describe(item: JavaInfo): string {
   const parts: string[] = [];
   if (item.version) parts.push(String(item.version));
   if (item.vendor) parts.push(item.vendor);
-  return parts.join(' · ') || '—';
+  const base = parts.join(' · ');
+  if (base) return base;
+  // 后端只返回路径时用可执行文件名兜底，避免整行只显示「—」。
+  const name = item.path?.split(/[\\/]/).filter(Boolean).pop();
+  return name || '—';
 }
 </script>
 
@@ -85,6 +100,14 @@ function describe(item: JavaInfo): string {
         </div>
         <a-tag v-if="index === 0" color="green" class="tw:shrink-0">{{ t('setting.java_available') }}</a-tag>
       </div>
+    </div>
+
+    <div
+      v-else-if="!loading && !error && !detected"
+      class="tw:flex tw:items-center tw:gap-2 tw:text-sm tw:text-gray-400 tw:py-3"
+    >
+      <CoffeeOutlined />
+      <span>{{ t('setting.java_not_detected') }}</span>
     </div>
 
     <div

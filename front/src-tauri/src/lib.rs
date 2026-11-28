@@ -29,14 +29,17 @@ fn greet(name: &str) -> String {
 fn resolve_core_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        candidates.push(resource_dir.join("binaries").join(CORE_NAME));
-    }
-
+    // 绿色版/便携版/覆盖升级：exe 同目录的 core 一定是与当前 UI 一起交付的副本，必须优先。
+    // 否则在「装过旧版 deb、又运行新版绿色包」的机器上，会先命中系统残留的旧 core 并崩溃。
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join(CORE_NAME));
         }
+    }
+
+    // 安装版（deb/msi）：exe 同目录没有 core，回落到资源目录 binaries/core。
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        candidates.push(resource_dir.join("binaries").join(CORE_NAME));
     }
 
     candidates

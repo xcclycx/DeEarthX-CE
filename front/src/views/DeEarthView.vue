@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { message } from 'ant-design-vue';
 import { FileSearchOutlined, FolderOpenOutlined } from '@ant-design/icons-vue';
 import { open } from '@tauri-apps/plugin-dialog';
+import { apiUrl } from '../utils/api';
 
 interface ModCheckResult {
     filename: string;
@@ -55,7 +56,7 @@ async function handleCheck() {
     results.value = [];
 
     try {
-        const response = await fetch('http://localhost:37019/modcheck/folder', {
+        const response = await fetch(apiUrl('/modcheck/folder'), {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',

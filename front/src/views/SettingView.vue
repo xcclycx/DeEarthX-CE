@@ -8,6 +8,7 @@ import axios from '../utils/axios';
 import { showAds, setShowAds } from '../stores/settingsStore';
 import LogsPanel from '../components/LogsPanel.vue';
 import JavaPanel from '../components/JavaPanel.vue';
+import DiagnosticPanel from '../components/DiagnosticPanel.vue';
 
 interface OptimizationConfig {
   enabled: boolean;
@@ -442,11 +443,18 @@ defineExpose({
   refreshConfig: loadConfig
 });
 
+let saveOkTimer: ReturnType<typeof setTimeout> | null = null;
+
 async function saveConfig(newConfig: AppConfig) {
   try {
     await axios.post('/config/post', newConfig, {
       headers: { 'Content-Type': 'application/json' }
     });
+    // 保存成功提示做防抖：watch 在连续修改时会多次保存，避免每次开关都弹一条。
+    if (saveOkTimer !== null) clearTimeout(saveOkTimer);
+    saveOkTimer = setTimeout(() => {
+      message.success(t('setting.config_saved'));
+    }, 600);
     // 保存后刷新一次参数预览，保证与服务端一致。
     void loadFlags();
   } catch (error) {
@@ -608,6 +616,9 @@ watch(config, (newValue) => {
 
       <!-- Java 检测（原「我的服务端」页面迁移而来） -->
       <JavaPanel />
+
+      <!-- 诊断包（SUG-3）：一键收集脱敏证据，便于反馈 -->
+      <DiagnosticPanel />
 
       <!-- 日志 -->
       <LogsPanel />

@@ -1,7 +1,9 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import { API_BASE } from './api';
 
 const axiosInstance: AxiosInstance = axios.create({
-  baseURL: 'http://localhost:37019',
+  // 统一从 VITE_API_HOST/VITE_API_PORT 派生，避免改端口时此处失配（OBS1）。
+  baseURL: API_BASE,
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json'

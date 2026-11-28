@@ -43,9 +43,21 @@ public sealed class Forge : IXModLoader
         await InstallerAsync(ct).ConfigureAwait(false);
 
         var jarName = GetInstallerJarName();
+
+        // 安装器自身不读取应用的镜像配置，会直接连 maven.minecraftforge.net 下载依赖；
+        // 该域名在部分网络环境很慢或不可达，先按应用镜像预取依赖，避免安装器联网失败/长时间卡住。
+        await InstallerDependencyPrefetcher.PrefetchAsync(
+            Path.Combine(_path, jarName),
+            _path,
+            _downloadService,
+            _configService,
+            _log,
+            "Forge",
+            ct).ConfigureAwait(false);
+
         var installCmd = $"java -jar {jarName} --installServer";
         _log.Info($"Forge 执行安装: {installCmd}");
-        await _processService.RunAsync(installCmd, _path, ct).ConfigureAwait(false);
+        await InstallerFailureDiagnostics.RunInstallerAsync(_processService, installCmd, _path, jarName, ct).ConfigureAwait(false);
     }
 
     public async Task InstallerAsync(CancellationToken ct = default)

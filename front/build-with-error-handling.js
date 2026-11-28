@@ -69,11 +69,11 @@ function handleBuildError(error, stage) {
     };
     
     console.error('\n========================================');
-    console.error('❌ 打包失败');
+    console.error('打包失败');
     console.error('========================================\n');
-    console.error('📋 错误阶段:', errorDetails.阶段);
-    console.error('🇨🇳 中文解释:', errorDetails.中文解释);
-    console.error('🔍 原错误:', errorDetails.原错误);
+    console.error('错误阶段:', errorDetails.阶段);
+    console.error('中文解释:', errorDetails.中文解释);
+    console.error('原错误:', errorDetails.原错误);
     if (errorDetails.完整错误输出) {
         console.error('\n📄 完整错误输出:');
         console.error(errorDetails.完整错误输出);
@@ -102,7 +102,7 @@ function executeCommand(command, stage) {
             stdio: 'inherit',
             shell: true
         });
-        logBuild(stage, '✅ 执行成功');
+        logBuild(stage, '执行成功');
         return true;
     } catch (error) {
         handleBuildError(error, stage);
@@ -113,7 +113,7 @@ function executeCommand(command, stage) {
 // 主构建流程
 async function build() {
     console.log('\n========================================');
-    console.log('🚀 开始打包 DeEarthX V4');
+    console.log('开始打包 DeEarthX V4');
     console.log('========================================\n');
     
     // 清理旧的日志
@@ -123,25 +123,25 @@ async function build() {
     }
     
     // 阶段1: TypeScript 类型检查
-    console.log('📦 阶段 1/4: TypeScript 类型检查');
+    console.log('阶段 1/4: TypeScript 类型检查');
     if (!executeCommand('npm run vue-tsc --noEmit', 'TypeScript类型检查')) {
         process.exit(1);
     }
     
     // 阶段2: Vite 前端构建
-    console.log('\n📦 阶段 2/4: Vite 前端构建');
+    console.log('\n阶段 2/4: Vite 前端构建');
     if (!executeCommand('npm run vite build', 'Vite前端构建')) {
         process.exit(1);
     }
     
     // 阶段3: Tauri 应用打包
-    console.log('\n📦 阶段 3/4: Tauri 应用打包');
+    console.log('\n阶段 3/4: Tauri 应用打包');
     if (!executeCommand('npm run tauri build', 'Tauri应用打包')) {
         process.exit(1);
     }
     
     console.log('\n========================================');
-    console.log('✅ 打包完成！');
+    console.log('打包完成！');
     console.error('========================================\n');
 }
 

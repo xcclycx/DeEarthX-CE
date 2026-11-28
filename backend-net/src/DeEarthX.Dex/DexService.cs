@@ -31,6 +31,7 @@ public sealed class DexService
     private readonly ILogService _logService;
     private readonly IProcessService _processService;
     private readonly ExportOptimizer _exportOptimizer;
+    private readonly ConversionHistoryStore _history;
 
     private static readonly string[] ManifestFiles = { "manifest.json", "modrinth.index.json" };
 
@@ -57,7 +58,8 @@ public sealed class DexService
         IZipService zipService,
         ILogService logService,
         IProcessService processService,
-        ExportOptimizer exportOptimizer)
+        ExportOptimizer exportOptimizer,
+        ConversionHistoryStore history)
     {
         _platformService = platformService;
         _modLoaderService = modLoaderService;
@@ -72,21 +74,59 @@ public sealed class DexService
         _logService = logService;
         _processService = processService;
         _exportOptimizer = exportOptimizer;
+        _history = history;
     }
 
     public async Task MainAsync(byte[] buffer, bool isServerMode, string? filename = null, string? template = null, CancellationToken ct = default)
     {
         var startTime = Stopwatch.GetTimestamp();
+        // 转换记录：开始即入库（running），结束/失败时回写状态，供「记录」页面回看。
+        var historyId = _history.Start(filename, buffer.LongLength, isServerMode ? "server" : "upload", template);
         try
         {
-            await ProcessModpackAsync(buffer, filename, startTime, isServerMode, template, ct);
+            var outputPath = await ProcessModpackAsync(buffer, filename, startTime, isServerMode, template, ct);
+            var durationMs = (long)Stopwatch.GetElapsedTime(startTime).TotalMilliseconds;
+            if (string.IsNullOrEmpty(outputPath))
+            {
+                _history.Fail(historyId, "整合包不是有效格式或流程提前结束");
+            }
+            else
+            {
+                _history.Complete(historyId, outputPath, durationMs, BuildHistoryOptimization(_lastOptimizationReport));
+            }
         }
         catch (Exception ex)
         {
             _logService.Error("主流程执行失败", ex);
+            _history.Fail(historyId, ex.Message);
             await NotifyFailureAsync(filename, ex, ct);
             await _messageService.HandleError(ex.Message);
         }
+    }
+
+    /// <summary>最近一次优化报告，供转换记录写入摘要。</summary>
+    private OptimizationReport? _lastOptimizationReport;
+
+    private static ConversionOptimizationSummary? BuildHistoryOptimization(OptimizationReport? report)
+    {
+        if (report is null)
+        {
+            return null;
+        }
+
+        return new ConversionOptimizationSummary
+        {
+            Success = report.Success,
+            DryRun = report.DryRun,
+            MemoryMb = report.MemoryMb,
+            HighMemoryProfile = report.HighMemoryProfile,
+            RemovedClientResources = report.RemovedClientResources?.Count ?? 0,
+            SanitizedSensitiveFiles = report.SanitizedSensitiveFiles?.Count ?? 0,
+            GeneratedScripts = report.GeneratedScripts?.Count ?? 0,
+            RemovedRedundantFiles = report.Redundancies?.Count ?? 0,
+            Warnings = report.Warnings?.Take(10).ToList() ?? new List<string>(),
+            Suggestions = report.Suggestions?.Take(10).ToList() ?? new List<string>(),
+        };
     }
 
     /// <summary>
@@ -112,7 +152,7 @@ public sealed class DexService
         }
     }
 
-    private async Task ProcessModpackAsync(byte[] buffer, string? filename, long startTimeTicks, bool isServerMode, string? template, CancellationToken ct)
+    private async Task<string?> ProcessModpackAsync(byte[] buffer, string? filename, long startTimeTicks, bool isServerMode, string? template, CancellationToken ct)
     {
         var hookMeta = new Dictionary<string, object?>
         {
@@ -143,7 +183,7 @@ public sealed class DexService
         {
             _logService.Error("整合包信息为空", null);
             await _messageService.HandleError("该整合包似乎不是有效的整合包。");
-            return;
+            return null;
         }
 
         var mpname = manifest["name"]?.GetValue<string>() ?? (filename ?? "unknown");
@@ -169,6 +209,7 @@ public sealed class DexService
         await _hookExecutor.ExecuteAsync(PluginHook.OnOutputZip, new HookContext("onOutputZip", null, hookMeta), ct);
 
         await CompleteTaskAsync(startTimeTicks, unpath, mpname, isServerMode, ct);
+        return unpath;
     }
 
     /// <summary>
@@ -233,6 +274,7 @@ public sealed class DexService
             }
 
             await PersistReportAsync(unpath, report, ct);
+            _lastOptimizationReport = report;
             await _messageService.OptimizationReport(report);
             return report;
         }

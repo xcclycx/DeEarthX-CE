@@ -28,7 +28,15 @@ const IGNORED_PATTERNS: RegExp[] = [
   /\[vite\]/i,
   /favicon\.ico/i,
   /net::ERR_CONNECTION_REFUSED.*37019/i,
-  /WebSocket connection to .*37019/i
+  /WebSocket connection to .*37019/i,
+  // 启动阶段/离线时的瞬态网络失败：后端还没起来、广告图源离线、系统 DNS 失败等。
+  // 这些不是程序缺陷，健康检查会自行重试，不应弹“程序错误”。
+  /Failed to fetch/i,
+  /NetworkError/i,
+  /Load failed/i,
+  /net::ERR_(CONNECTION|NAME|NETWORK|TIMED_OUT|INTERNET)/i,
+  /signal timed out/i,
+  /The operation was aborted/i
 ];
 
 function shouldIgnore(message: string): boolean {

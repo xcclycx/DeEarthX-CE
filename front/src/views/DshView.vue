@@ -9,7 +9,6 @@ import {
     HistoryOutlined,
     SettingOutlined,
     SafetyCertificateOutlined,
-    LinkOutlined,
     FolderOpenOutlined,
     SaveOutlined,
     UndoOutlined,
@@ -279,10 +278,6 @@ async function stopDsh() {
 
 function reloadFrame() {
     iframeKey.value += 1;
-}
-
-function openInBrowser() {
-    if (status.value?.url) window.open(status.value.url, '_blank');
 }
 
 async function viewHistory(item: DshHistoryItem) {

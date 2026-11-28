@@ -125,6 +125,8 @@ public class AuthMiddleware
             "/api/auth/settings",
             "/api/auth/send-verify-code",
             "/api/oauth2/token",
+            // OAuth 授权页在未登录时就需要展示应用名称/回调信息，app-info 本身不含敏感数据。
+            "/api/oauth2/app-info",
         };
         foreach (var prefix in publicPrefixes)
         {

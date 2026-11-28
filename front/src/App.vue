@@ -1,11 +1,12 @@
 <script lang="ts" setup>
 import { h, provide, ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { MenuProps, message, notification, Button } from 'ant-design-vue';
-import { SettingOutlined, UploadOutlined, UserOutlined, WindowsOutlined, LoadingOutlined, FileSearchOutlined, FolderOutlined, AppstoreOutlined, CloudDownloadOutlined, RobotOutlined } from '@ant-design/icons-vue';
+import { SettingOutlined, UploadOutlined, UserOutlined, WindowsOutlined, LoadingOutlined, FileSearchOutlined, FolderOutlined, AppstoreOutlined, CloudDownloadOutlined, RobotOutlined, HistoryOutlined } from '@ant-design/icons-vue';
 import { useRouter, useRoute } from 'vue-router';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from 'vue-i18n';
 import { ErrorCode, createErrorInfo } from './utils/errorCodes';
+import { apiUrl, API_PORT } from './utils/api';
 import { getProgressState } from './stores/progressStore';
 import { showAds } from './stores/settingsStore';
 import TitleBar from './components/TitleBar.vue';
@@ -50,7 +51,7 @@ const maxRetries = 5;
 // 检测端口是否被正确的后端占用
 async function checkPortOccupied(): Promise<'correct_backend' | 'wrong_app' | 'free'> {
     try {
-        const response = await fetch("http://localhost:37019/config/get", {
+        const response = await fetch(apiUrl('/config/get'), {
             method: "GET",
             signal: AbortSignal.timeout(1000)
         });
@@ -82,7 +83,7 @@ async function checkPortOccupied(): Promise<'correct_backend' | 'wrong_app' | 'f
 //   'blocked'  —— 存在旧副本但无法结束，必须明确报错（绝不静默复用旧版）
 async function reuseExistingBackend(): Promise<'reuse' | 'replaced' | 'blocked'> {
     try {
-        const resp = await fetch('http://localhost:37019/version', {
+        const resp = await fetch(apiUrl('/version'), {
             signal: AbortSignal.timeout(1500),
         });
         if (!resp.ok) return 'blocked';
@@ -115,7 +116,7 @@ async function reuseExistingBackend(): Promise<'reuse' | 'replaced' | 'blocked'>
         }
         if (!killed) {
             // 旧版后端不汇报 PID：从端口反查监听进程后结束。
-            killed = await invoke('kill_backend_on_port', { port: 37019 })
+            killed = await invoke('kill_backend_on_port', { port: Number(API_PORT) })
                 .then(() => true)
                 .catch((e) => {
                     console.warn('按端口结束后端失败:', e);
@@ -229,7 +230,7 @@ async function waitForBackendReady() {
 
     while (Date.now() < deadline) {
         try {
-            const response = await fetch("http://localhost:37019/", {
+            const response = await fetch(apiUrl('/'), {
                 method: "GET",
                 signal: AbortSignal.timeout(2000)
             });
@@ -268,7 +269,7 @@ function startHealthCheck() {
         // 处于 'error' 时继续往下走，让后端有机会自愈。
         if (backendStatus.value === 'loading') return;
         try {
-            const response = await fetch('http://localhost:37019/', {
+            const response = await fetch(apiUrl('/'), {
                 method: 'GET',
                 signal: AbortSignal.timeout(3000)
             });
@@ -305,11 +306,13 @@ function handleVisibilityChange() {
 
 // 组件挂载时启动后端
 onMounted(async () => {
-    loadVersion();
+    // 启动阶段后端可能尚未就绪、外网也可能不可达：这些请求失败属于瞬态问题，
+    // 由健康检查/重试逻辑处理，不能让未捕获的 Promise 拒绝变成“程序错误”。
+    void loadVersion().catch(() => {});
     runCoreProcess();
     startHealthCheck();
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    fetchAds();
+    void fetchAds().catch(() => {});
     startAdRotation();
 });
 
@@ -464,7 +467,7 @@ async function pollAiSuggestion() {
                         type: 'primary',
                         size: 'small',
                         onClick: () => {
-                            notification.destroy(key);
+                            notification.close(key);
                             router.push({ path: '/dsh', query: { error: err.message, detail: err.detail ?? '', prompt: '1' } });
                         },
                     },
@@ -587,8 +590,12 @@ router.beforeEach((to, _from, next) => {
         '/deearth': 'deearth',
         '/template': 'template',
         '/download': 'download',
+        '/history': 'history',
         '/plugins': 'plugin-manager',
-        '/plugin': 'plugin-manager'
+        '/plugin': 'plugin-manager',
+        // AI 模式菜单 key 是 ai（实际跳转 /dsh），/ai 为兼容保留的错误页入口。
+        '/dsh': 'ai',
+        '/ai': 'ai'
     };
 
     if (to.path.startsWith('/plugin/')) {
@@ -650,6 +657,12 @@ const menuItems = computed<MenuProps['items']>(() => {
             title: t('menu.download'),
         },
         {
+            key: 'history',
+            icon: h(HistoryOutlined),
+            label: t('menu.history'),
+            title: t('menu.history'),
+        },
+        {
             key: 'ai',
             icon: h(RobotOutlined),
             label: t('menu.ai'),
@@ -701,6 +714,7 @@ const handleMenuClick: MenuProps['onClick'] = (e) => {
         galaxy: '/galaxy',
         template: '/template',
         download: '/download',
+        history: '/history',
         ai: '/dsh',
         plugin: '/plugins',
         'plugin-manager': '/plugins'

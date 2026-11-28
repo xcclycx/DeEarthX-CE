@@ -144,13 +144,62 @@ app.UseStaticFiles(new StaticFileOptions
         }
     }
 });
+// 未命中的 /api/* 必须是 404 JSON：否则会被 SPA fallback 吞成 200 HTML，
+// 前端会把「接口不存在」误判为成功（P3）。
+app.MapFallback("/api/{**rest}", async (HttpContext ctx) =>
+{
+    ctx.Response.StatusCode = 404;
+    ctx.Response.ContentType = "application/json; charset=utf-8";
+    await ctx.Response.WriteAsync(JsonSerializer.Serialize(new { status = 404, message = "接口不存在" }, jsonOpts));
+});
 app.MapFallbackToFile("index.html");
 
 var port = Environment.GetEnvironmentVariable("GALAXY_PORT") ?? "9800";
 app.Urls.Add($"http://0.0.0.0:{port}");
 
-Console.WriteLine($"Galaxy 服务已启动: http://0.0.0.0:{port}");
-app.Run();
+// 端口可绑定预检：占用时直接给中文提示并以退出码 1 结束，
+// 而不是让 Kestrel 抛出英文异常栈（P8）。
+if (int.TryParse(port, out var portNumber))
+{
+    try
+    {
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, portNumber);
+        probe.Start();
+        probe.Stop();
+    }
+    catch (System.Net.Sockets.SocketException)
+    {
+        Console.WriteLine($"[Galaxy] 启动失败：端口 {port} 已被占用，请关闭占用该端口的程序，或设置 GALAXY_PORT 换一个端口。");
+        Environment.Exit(1);
+    }
+}
+
+try
+{
+    // 先启动（绑定端口）再打印“已启动”，避免端口占用时仍输出误导性的成功信息。
+    await app.StartAsync();
+    Console.WriteLine($"Galaxy 服务已启动: http://0.0.0.0:{port}");
+    await app.WaitForShutdownAsync();
+}
+catch (IOException ex)
+{
+    // Kestrel 绑定失败时异常链是 IOException -> AddressInUseException -> SocketException，
+    // 只对「端口已占用」给中文提示并以非 134 退出；其它 IO 异常继续抛出。
+    var addressInUse = false;
+    for (Exception? current = ex; current is not null; current = current.InnerException)
+    {
+        if (current is System.Net.Sockets.SocketException
+            { SocketErrorCode: System.Net.Sockets.SocketError.AddressAlreadyInUse })
+        {
+            addressInUse = true;
+            break;
+        }
+    }
+    if (!addressInUse) throw;
+
+    Console.WriteLine($"[Galaxy] 启动失败：端口 {port} 已被占用，请关闭占用该端口的程序，或设置 GALAXY_PORT 换一个端口。");
+    Environment.Exit(1);
+}
 
 static void RegisterAuthRoutes(WebApplication app, JsonSerializerOptions jsonOpts)
 {
@@ -197,10 +246,21 @@ static void RegisterAuthRoutes(WebApplication app, JsonSerializerOptions jsonOpt
     app.MapPost("/api/auth/login", async (HttpContext ctx, HttpRequest req, CancellationToken ct) =>
     {
         var auth = ctx.RequestServices.GetRequiredService<AuthService>();
-        var body = await JsonSerializer.DeserializeAsync<LoginBody>(req.Body, jsonOpts, ct);
-        if (body is null) return Results.Json(new { status = 400, message = "无效的请求" }, jsonOpts);
+        LoginBody? body;
+        try
+        {
+            body = await JsonSerializer.DeserializeAsync<LoginBody>(req.Body, jsonOpts, ct);
+        }
+        catch (JsonException)
+        {
+            // 非法 JSON 属于客户端输入错误：返回 400 + JSON 错误体，而不是 500 空响应。
+            return Results.Json(new { status = 400, message = "请求体不是合法的 JSON" }, jsonOpts, null, 400);
+        }
+        if (body is null) return Results.Json(new { status = 400, message = "无效的请求" }, jsonOpts, null, 400);
         var result = await auth.LoginAsync(body.Username, body.Password);
-        return Results.Json(result, jsonOpts);
+        // HTTP 状态与 body.status 对齐：失败返回真实 4xx，前端/网关可正确区分成功与失败。
+        var httpStatus = result.Status is >= 400 and <= 599 ? result.Status : 200;
+        return Results.Json(result, jsonOpts, null, httpStatus);
     });
 
     app.MapGet("/api/auth/me", (HttpContext ctx) =>
